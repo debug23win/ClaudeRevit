@@ -13,22 +13,26 @@ public static class ToolResult
         try
         {
             var obj = JsonNode.Parse(raw) as JsonObject;
-            if (obj == null) return true;
-            if (IsFalse(obj["ok"]) || IsFalse(obj["succeeded"])) return false;
-            if (obj["status"] is JsonValue status && status.TryGetValue<string>(out var label) && label is "failed" or "error") return false;
-            if (obj["ok"] is JsonValue count && count.TryGetValue<int>(out var n) && n == 0 &&
-                (HasFailures(obj["failed"]) || HasFailures(obj["failures"]))) return false;
-            if (!obj.ContainsKey("ok") && obj["error"] is { } error && error.ToJsonString() is not ("null" or "\"\"")) return false;
-            return true;
+            return Successful(obj);
         }
         // Legacy text results; the chat loop reports an exception as "Error: …" text.
         catch (JsonException) { return !raw.TrimStart().StartsWith("Error", StringComparison.Ordinal); }
+    }
+    internal static bool Successful(JsonObject? obj)
+    {
+        if (obj == null) return true;
+        if (IsFalse(obj["ok"]) || IsFalse(obj["succeeded"])) return false;
+        if (obj["status"] is JsonValue status && status.TryGetValue<string>(out var label) && label is "failed" or "error") return false;
+        if (obj["ok"] is JsonValue count && count.TryGetValue<int>(out var n) && n == 0 &&
+            (HasFailures(obj["failed"]) || HasFailures(obj["failures"]))) return false;
+        if (!obj.ContainsKey("ok") && obj["error"] is { } error && error.ToJsonString() is not ("null" or "\"\"")) return false;
+        return true;
     }
     private static bool IsFalse(JsonNode? node) => node is JsonValue v && v.TryGetValue<bool>(out var b) && !b;
     private static bool IsTrue(JsonNode? node) => node is JsonValue v && v.TryGetValue<bool>(out var b) && b;
     public static string Execution(string raw, bool committed, bool rolledBack)
     {
-        var obj = JsonNode.Parse(Complete(raw))!.AsObject();
+        var obj = Normalize(raw, null);
         var preview = IsTrue(obj["preview"]);
         rolledBack |= preview || IsTrue(obj["rolledBack"]) || IsTrue(obj["rolled_back"]) || IsFalse(obj["committed"]);
         obj["committed"] = committed && !rolledBack;
@@ -44,10 +48,14 @@ public static class ToolResult
     }
     public static readonly JsonSerializerOptions Options=new(JsonSerializerOptions.Default) { Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     public static string Complete(string raw, IEnumerable<string>? warnings = null)
+        => Normalize(raw, warnings).ToJsonString(Options);
+
+    internal static JsonObject Normalize(string raw, IEnumerable<string>? warnings = null)
     {
         JsonNode? parsed;
-        try { parsed = JsonNode.Parse(raw); }
-        catch (JsonException) { parsed = JsonValue.Create(raw); }
+        bool successFlag;
+        try { parsed = JsonNode.Parse(raw); successFlag = Successful(parsed as JsonObject); }
+        catch (JsonException) { parsed = JsonValue.Create(raw); successFlag = !raw.TrimStart().StartsWith("Error", StringComparison.Ordinal); }
         var result = parsed as JsonObject ?? new JsonObject { ["result"] = parsed };
         var messages = new JsonArray();
         if (result["warnings"] is JsonArray existing)
@@ -56,18 +64,18 @@ public static class ToolResult
         foreach (var warning in warnings ?? []) messages.Add(warning);
         result["warnings"] = messages;
         result["errors"] ??= new JsonArray();
-        if (!result.ContainsKey("ok")) result["ok"] = LooksSuccessful(raw);
+        if (!result.ContainsKey("ok")) result["ok"] = successFlag;
         if (IsFalse(result["succeeded"])) result["ok"] = false;
         if (IsFalse(result["ok"]) && result["error"] == null && result["traceback"] is { } traceback)
             result["error"] = traceback.DeepClone();
         if (!result.ContainsKey("status"))
-            result["status"] = !LooksSuccessful(raw) ? "failed" : HasFailures(result["failed"]) || HasFailures(result["failures"]) ? "partial" : "success";
+            result["status"] = !successFlag ? "failed" : HasFailures(result["failed"]) || HasFailures(result["failures"]) ? "partial" : "success";
         if(result["ok"] is JsonValue state && state.TryGetValue<bool>(out var success) && !success &&
             result["errors"] is JsonArray errors && errors.Count==0 && result["error"] is { } error)
             errors.Add(new JsonObject { ["code"]="tool_error",["message"]=error.DeepClone() });
         // Some batch tools use an integer 'ok' count. Do not reinterpret that contract.
         RoundNumbers(result);
-        return result.ToJsonString(Options);
+        return result;
     }
 
     // Every fractional number is cut to 7 significant digits: 32.808398950131235 becomes

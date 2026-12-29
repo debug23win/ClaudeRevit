@@ -1,9 +1,10 @@
 using System.Text;
+using ClaudeRevit.UI;
 
 namespace ClaudeRevit.Services;
 
 // One outstanding pump, including dispatcher backpressure. Drain on all exit paths.
-internal sealed class DeltaBuffer(Func<string, Task> render) : IAsyncDisposable
+internal sealed class DeltaBuffer(Func<Action, Task> dispatch, Action<string> render) : IAsyncDisposable
 {
     private readonly StringBuilder _pending = new();
     private Task? _pump;
@@ -25,13 +26,9 @@ internal sealed class DeltaBuffer(Func<string, Task> render) : IAsyncDisposable
         while (true)
         {
             await Task.Delay(40).ConfigureAwait(false);
-            string text;
-            lock (_pending)
-            {
-                text = _pending.ToString();
-                _pending.Clear();
-            }
-            await render(text).ConfigureAwait(false);
+            // Drain on the dispatcher so already queued work cannot carry old
+            // text across a supplement that was inserted in the meantime.
+            await dispatch(Flush).ConfigureAwait(false);
             lock (_pending)
             {
                 if (_pending.Length != 0) continue;
@@ -41,6 +38,19 @@ internal sealed class DeltaBuffer(Func<string, Task> render) : IAsyncDisposable
         }
     }
 
+    // Called only on the same dispatcher as the conversation.
+    public void Flush()
+    {
+        string text;
+        lock (_pending)
+        {
+            if (_pending.Length == 0) return;
+            text = _pending.ToString();
+            _pending.Clear();
+        }
+        render(text);
+    }
+
     public ValueTask DisposeAsync()
     {
         lock (_pending)
@@ -48,5 +58,24 @@ internal sealed class DeltaBuffer(Func<string, Task> render) : IAsyncDisposable
             _closed = true;
             return new(_pump ?? Task.CompletedTask);
         }
+    }
+}
+
+// One logical reply may have several UI segments without artificial API turns.
+internal sealed class ReplySegments(IList<ChatMessage> messages, string assistant)
+{
+    private ChatMessage? _last;
+    public bool HasOutput => _last != null;
+
+    public void Append(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        if (_last != null && messages.Count > 0 && ReferenceEquals(messages[^1], _last))
+        {
+            _last.Text += text;
+            return;
+        }
+        _last = new ChatMessage { Role = "assistant", AssistantName = assistant, Text = text };
+        messages.Add(_last);
     }
 }

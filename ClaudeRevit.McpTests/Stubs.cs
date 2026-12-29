@@ -44,6 +44,7 @@ namespace ClaudeRevit.Tools
     {
         public static ToolRegistry Instance { get; } = new();
         public int Version => 0;
+        public TestTool? Get(string name) => All.FirstOrDefault(tool => tool.Name == name);
         public IEnumerable<TestTool> All => CompactMcpTools.DirectNames.Select(n => new TestTool(n))
             .Concat(new[] { new TestTool("probe"), new TestTool("wait"), new TestTool("gated_write"), new TestTool("export_image"), new TestTool("execute_csharp", "Code", true) })
             .Concat(Enumerable.Range(0, 130).Select(i => new TestTool("rebar_tool_" + i, "Rebar")));

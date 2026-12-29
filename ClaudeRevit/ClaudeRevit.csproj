@@ -76,6 +76,8 @@
        assemblies only — they don't bring Revit's runtime DLLs into our output.
        Works on dev machines AND on CI runners with no Revit install. -->
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3650.58" GeneratePathProperty="true" ExcludeAssets="all" />
+    <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" Private="true" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="Tomlyn" Version="2.11.1" />
     <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="$(RevitVersion).0.*" />
@@ -113,6 +115,7 @@
       <DeployFiles Include="$(TargetPath)" />
       <DeployFiles Include="$(TargetDir)$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
       <DeployFiles Include="@(ReferenceCopyLocalPaths)" />
+      <DeployFiles Include="$(PkgMicrosoft_Web_WebView2)/build/native/x64/WebView2Loader.dll" />
     </ItemGroup>
     <MakeDir Directories="$(RevitAddinsDir)" />
     <Copy SourceFiles="@(DeployFiles)" DestinationFolder="$(RevitAddinsDir)" SkipUnchangedFiles="true" />
@@ -130,6 +133,7 @@
     <ItemGroup>
       <ReleaseFiles Include="$(TargetPath)" />
       <ReleaseFiles Include="@(ReferenceCopyLocalPaths)" />
+      <ReleaseFiles Include="$(PkgMicrosoft_Web_WebView2)/build/native/x64/WebView2Loader.dll" />
       <ReleaseFiles Include="$(ProjectDir)ClaudeRevit.addin" />
       <ReleaseFiles Include="$(ProjectDir)..\scripts\revit-mcp-bridge.ps1" />
       <ReleaseFiles Include="$(ProjectDir)..\scripts\revit-mcp-bridge.cs" />

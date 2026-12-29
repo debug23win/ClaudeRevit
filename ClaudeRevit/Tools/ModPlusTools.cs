@@ -236,7 +236,7 @@ public sealed class ModPlusSumParameters : IRevitTool
 public sealed class RunModPlusCommand : IRevitTool
 {
     public string Name => "run_modplus_command";
-    public string Description => "Queue an installed ModPlus Revit 2027 ribbon command. preview=true (default) checks only; false posts the command through Revit's UI. It may need a licensed module, a dialog or user picks. Returns posted, NEVER completed. Wait for the user to finish, then verify the model. Forbidden in unattended benchmarks; no credential, license or DLL bypass.";
+    public string Description => "Queue an installed ModPlus Revit 2027 ribbon command. preview=true (default) checks only; false posts the command through Revit's UI. It may need a licensed module, a dialog or user picks. Returns posted, NEVER completed. Use plugin_dialog if offered or wait for the user to finish, then verify the model. Forbidden in unattended benchmarks; no credential, license or DLL bypass.";
     public bool RequiresTransaction => false;
     public bool RequiresConfirmation => true;
     public bool RequiresNoTurnGroup => true;

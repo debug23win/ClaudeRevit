@@ -97,6 +97,15 @@ public class ToolDispatcher : IExternalEventHandler
         IReadOnlyDictionary<string, JsonElement> input,
         CancellationToken ct = default, string? documentKey = null)
     {
+        // A modal plugin window can block all Revit ExternalEvents.
+        if (name is "browse_web" or "plugin_dialog")
+        {
+            var worker = _registry.Get(name);
+            if (ForceSuppress || Services.BenchmarkRunner.IsRunning || worker == null || !ToolPolicy.IsEnabled(worker))
+                return Task.FromResult(Services.ToolResult.Failure("tool_disabled", "Unavailable in this session."));
+            return worker is BrowseWeb ? Services.BrowserReader.ReadAsync(input, ct)
+                : PluginDialog.RunAsync(input, documentKey ?? Services.DocumentSessions.CurrentDocumentKey, Services.McpSession.Executing, ct);
+        }
         if (name == "read_attachment" && _registry.Get(name) is ReadAttachment attachmentTool)
         {
             if (Services.SettingsStore.DisabledToolGroups.Contains(ToolCatalog.CategoryOf(attachmentTool), StringComparer.OrdinalIgnoreCase))
@@ -530,7 +539,8 @@ public class ToolDispatcher : IExternalEventHandler
         ToolContext.Set(job.Ct, boundDocument, stage => ReportProgress(job.DocumentKey, stage, job.Channel));
         var warnings = new List<string>();
         ModelChangeCapture? changes = null;
-        ToolDispatcher.PushSuppress();
+        var suppress = !Services.StandardKnowledge.RequiresSeparateRound(job.Name);
+        if (suppress) ToolDispatcher.PushSuppress();
         string? completedResult = null;
         Exception? completedError = null;
         bool cancelled = false;
@@ -633,6 +643,8 @@ public class ToolDispatcher : IExternalEventHandler
                 try
                 {
                     result = tool.Execute(job.Input, app);
+                    if (tool is RunModPlusCommand or RunBimStarterCommand)
+                        result = PluginDialog.AfterPost(result, app.MainWindowHandle, job.DocumentKey, job.Session);
                     job.Ct.ThrowIfCancellationRequested();
                     if (group != null)
                     {
@@ -730,7 +742,7 @@ public class ToolDispatcher : IExternalEventHandler
             if (changes != null && !rolledBack) ActionHistory.Record(job.DocumentKey, job.TaskId, job.Name, changes);
             }
             catch (Exception ex) { Services.Log.Error("Tool diagnostics failed",ex); }
-            finally { ToolDispatcher.PopSuppress(); }
+            finally { if (suppress) ToolDispatcher.PopSuppress(); }
             ReportProgress(job.DocumentKey, $"{job.Name} · {executionWatch.Elapsed.TotalSeconds:F1}s → AI…", job.Channel);
             Services.Log.Info($"tool timing {job.Name}: queue={queueTime.TotalSeconds:0.000}s execution={executionWatch.Elapsed.TotalSeconds:0.000}s");
         }
@@ -792,9 +804,17 @@ public class ToolDispatcher : IExternalEventHandler
             var snapshot = doc.IsModifiable ? ReadLevels(doc) : Levels.GetValue(doc, ReadLevels);
             var projectNotes = Services.MemoryStore.LoadProject(doc.Title, doc.PathName);
 
+            bool? Present(string tab)
+            {
+                try { return app.GetRibbonPanels(tab).Count > 0; }
+                catch (Autodesk.Revit.Exceptions.ArgumentException) { return false; }
+                catch { return null; }
+            }
             var info = new
             {
                 title = doc.Title,
+                plugin_ribbons = new { modplus = Present("ModPlus"), modplus_supported = app.Application.VersionNumber == "2027",
+                    bimstarter = Present("BIM-STARTER"), computer_use = Services.SettingsStore.AllowWindowInspection && !ForceSuppress },
                 is_family_document = doc.IsFamilyDocument,
                 active_view = doc.ActiveView?.Name,
                 active_view_id = doc.ActiveView?.Id.Value,

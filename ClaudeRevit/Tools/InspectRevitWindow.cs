@@ -55,7 +55,7 @@ public sealed class InspectRevitWindow : IRevitTool
         return JsonSerializer.Serialize(new { image_id = id, mime_type = "image/png", scope = "revit_client" });
     }
 
-    private static BitmapSource Capture(IntPtr hwnd)
+    internal static BitmapSource Capture(IntPtr hwnd)
     {
         if (!GetClientRect(hwnd, out var rect) || rect.Right <= 0 || rect.Bottom <= 0 ||
             (long)rect.Right * rect.Bottom > 32000000) throw new InvalidOperationException("Unsupported Revit window size.");

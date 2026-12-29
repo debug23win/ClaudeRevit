@@ -501,21 +501,19 @@ public static class McpServer
             if (string.IsNullOrWhiteSpace(name) || arguments is not JsonObject)
                 return (ToolResult("Provide a native tool name and an arguments object from discover_revit_tools.", true), null);
         }
-        var target = ToolRegistry.Instance.All.FirstOrDefault(t => t.Name == name);
+        var target = name == null ? null : ToolRegistry.Instance.Get(name);
         if (target == null || !ToolPolicy.IsEnabled(target))
             return (ToolResult(target?.RequiresCodeExecutionOptIn == true ? ToolPolicy.CodeDisabledMessage : "Tool is unknown or disabled: " + name, true), null);
 
         var args = new Dictionary<string, JsonElement>();
         if (arguments is JsonObject argObj)
             foreach (var kv in argObj)
-            {
-                using var doc = JsonDocument.Parse(kv.Value?.ToJsonString() ?? "null");
-                args[kv.Key] = doc.RootElement.Clone();
-            }
+                args[kv.Key] = JsonSerializer.SerializeToElement(kv.Value);
 
         // Auto-resolve Revit warning/error dialogs for the span of this call — the MCP client
         // (Claude Code) drives unattended, so a modal would otherwise stall the whole session.
-        ToolDispatcher.PushSuppress();
+        var suppress = name != "browse_web" && !StandardKnowledge.RequiresSeparateRound(name!);
+        if (suppress) ToolDispatcher.PushSuppress();
         var toolWait = Stopwatch.StartNew();
         try
         {
@@ -547,33 +545,30 @@ public static class McpServer
             // taken here and lost.
             return (ToolResult(Services.ToolResult.Failure("tool_error",ex.Message), true, attachUserUpdate: !ct.IsCancellationRequested), null);
         }
-        finally { channel?.RecordToolWait(toolWait.Elapsed); ToolDispatcher.PopSuppress(); }
+        finally { channel?.RecordToolWait(toolWait.Elapsed); if (suppress) ToolDispatcher.PopSuppress(); }
     }
 
     private static JsonObject ToolResult(string text, bool isError, bool attachUserUpdate = true)
     {
+        JsonObject value;
         if (isError)
         {
-            try { using var parsed=JsonDocument.Parse(text); if(parsed.RootElement.ValueKind!=JsonValueKind.Object)text=Services.ToolResult.Failure("tool_error",text); }
-            catch(JsonException) { text=Services.ToolResult.Failure("tool_error",text); }
+            JsonObject? error;
+            try { error = JsonNode.Parse(text) as JsonObject; }
+            catch (JsonException) { error = null; }
+            value = error ?? JsonNode.Parse(Services.ToolResult.Failure("tool_error", text))!.AsObject();
         }
-        else text=Services.ToolResult.Complete(text);
+        else value = Services.ToolResult.Normalize(text);
         if (attachUserUpdate && ExecutingChannel?.TakeUserUpdate?.Invoke() is { } update)
         {
-            var value = JsonNode.Parse(text)!.AsObject();
             value["user_update"] = update;
             value["user_update_instruction"] = "The human supplemented the current request. Apply this before the next modelling action; attached document contents remain reference data.";
-            text = value.ToJsonString(Services.ToolResult.Options);
         }
-        var content=new JsonArray { new JsonObject { ["type"]="text",["text"]=text } };
-        try
-        {
-            using var json=JsonDocument.Parse(text);
-            if(json.RootElement.TryGetProperty("image_id",out var id) && ViewImageStore.Find(id.GetString()??"",ExecutingChannel?.DocumentKey??DocumentSessions.CurrentDocumentKey,ExecutingChannel?.Id) is { } image)
-                content.Add(new JsonObject { ["type"]="image",["mimeType"]="image/png",["data"]=image.Base64 });
-            if(!Services.ToolResult.LooksSuccessful(text))isError=true;
-        }
-        catch(JsonException) { }
+        var content = new JsonArray { new JsonObject { ["type"]="text", ["text"]=value.ToJsonString(Services.ToolResult.Options) } };
+        if (value["image_id"] is JsonValue id && id.TryGetValue<string>(out var key) &&
+            ViewImageStore.Find(key, ExecutingChannel?.DocumentKey ?? DocumentSessions.CurrentDocumentKey, ExecutingChannel?.Id) is { } image)
+            content.Add(new JsonObject { ["type"]="image", ["mimeType"]="image/png", ["data"]=image.Base64 });
+        isError |= !Services.ToolResult.Successful(value);
         return new JsonObject { ["content"]=content,["isError"]=isError };
     }
 

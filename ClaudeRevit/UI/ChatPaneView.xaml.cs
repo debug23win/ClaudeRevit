@@ -438,12 +438,18 @@ public partial class ChatPaneView : UserControl, IDisposable
 
     // Keep the newest message visible. ScrollIntoView on the virtualizing ListBox only
     // touches the viewport, so this stays cheap no matter how long the history is.
-    private void ScheduleScroll() =>
+    private bool _scrollPending;
+    private void ScheduleScroll()
+    {
+        if (_scrollPending) return;
+        _scrollPending = true;
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            _scrollPending = false;
             if (Messages.Count > 0)
                 MessagesList.ScrollIntoView(Messages[Messages.Count - 1]);
         }), DispatcherPriority.Background);
+    }
 
     private void UpdateUsageText() =>
         Dispatcher.BeginInvoke(new Action(() => UsageText.Text = UsageTracker.Format()));

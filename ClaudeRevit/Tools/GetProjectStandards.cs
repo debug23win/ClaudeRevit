@@ -44,10 +44,16 @@ public class GetProjectStandards : IRevitTool
         }
         catch { return null; }
     }
-    private static List<LiveParameter> Parameters(Document doc)
+    private static List<LiveParameter> Parameters(Document doc, bool summaryOnly = false)
     {
+        // Detection reads only name and GUID. Avoid expanding every category binding
+        // and formatting every unit on the Revit API thread for every chat request.
+        static LiveParameter Identity(long id, string name, Guid? guid) =>
+            new(id, name, guid, "", "", Array.Empty<object>(), null);
         if (doc.IsFamilyDocument)
-            return doc.FamilyManager.Parameters.Cast<FamilyParameter>().Select(p => new LiveParameter(
+            return doc.FamilyManager.Parameters.Cast<FamilyParameter>().Select(p => summaryOnly
+                ? Identity(p.Id.Value, p.Definition.Name, p.IsShared ? p.GUID : null)
+                : new LiveParameter(
                 p.Id.Value, p.Definition.Name, p.IsShared ? p.GUID : null, Spec(p.Definition),
                 p.IsInstance ? "instance" : "type", Array.Empty<object>(), UnitFormat(doc, p.Definition))).ToList();
         var shared = new FilteredElementCollector(doc).OfClass(typeof(SharedParameterElement))
@@ -61,7 +67,9 @@ public class GetProjectStandards : IRevitTool
             if (iterator.Key is not InternalDefinition definition || iterator.Current is not ElementBinding binding) continue;
             long id = definition.Id.Value;
             bound.Add(id);
-            result.Add(new(id, definition.Name, shared.TryGetValue(id, out var parameter) ? parameter.GuidValue : null,
+            Guid? guid = shared.TryGetValue(id, out var parameter) ? parameter.GuidValue : null;
+            if (summaryOnly) { result.Add(Identity(id, definition.Name, guid)); continue; }
+            result.Add(new(id, definition.Name, guid,
                 Spec(definition), binding is InstanceBinding ? "instance" : "type",
                 binding.Categories.Cast<Autodesk.Revit.DB.Category>().Select(c => (object)new { id = c.Id.Value, name = c.Name }).ToList(),
                 UnitFormat(doc, definition)));
@@ -69,6 +77,7 @@ public class GetProjectStandards : IRevitTool
         foreach (var parameter in shared.Values.Where(p => !bound.Contains(p.Id.Value)))
         {
             var definition = parameter.GetDefinition();
+            if (summaryOnly) { result.Add(Identity(parameter.Id.Value, definition.Name, parameter.GuidValue)); continue; }
             result.Add(new(parameter.Id.Value, definition.Name, parameter.GuidValue, Spec(definition),
                 "shared-definition-without-project-binding", Array.Empty<object>(), UnitFormat(doc, definition)));
         }
@@ -93,7 +102,7 @@ public class GetProjectStandards : IRevitTool
     {
         try
         {
-            var parameters = Parameters(doc);
+            var parameters = Parameters(doc, summaryOnly: true);
             var (evidence, warning) = Evidence(doc, parameters);
             return new { is_family = doc.IsFamilyDocument, profiles = evidence, shared_parameter_count = parameters.Count(p => p.Guid.HasValue),
                 warning, inspect = "get_project_standards; get_shared_parameter_catalog" };

@@ -249,6 +249,8 @@ public class App : IExternalApplication
             ToolRegistry.Instance.Register(new RunDynamoPython());
             ToolRegistry.Instance.Register(new RunPython());
             ToolRegistry.Instance.Register(new ReadAttachment());
+            ToolRegistry.Instance.Register(new BrowseWeb());
+            ToolRegistry.Instance.Register(new PluginDialog());
             ToolRegistry.Instance.Register(new InspectStructuralCapabilities());
             ToolRegistry.Instance.Register(new PlanTrussLayout());
             ToolRegistry.Instance.Register(new UpsertConnectionNode());

@@ -308,8 +308,22 @@ public class ChatService
     private ConversationWorkspace? _workspace;
     private readonly string _attachmentScope = Guid.NewGuid().ToString("N");
     private readonly ChatRequestInbox _updates = new();
+    private volatile DeltaBuffer? _visibleStream;
+
+    private DeltaBuffer StartStream(Dispatcher ui, ReplySegments reply)
+    {
+        var buffer = new DeltaBuffer(action => ui.InvokeAsync(action).Task, reply.Append);
+        _visibleStream = buffer;
+        return buffer;
+    }
+
     public bool Supplement(ChatRequest request)
-    { AttachmentStore.Authorize(_attachmentScope, request.Attachments); return _updates.Add(request); }
+    {
+        // The pane appends the user's message synchronously after this call.
+        _visibleStream?.Flush();
+        AttachmentStore.Authorize(_attachmentScope, request.Attachments);
+        return _updates.Add(request);
+    }
     private string ClaudeCodeSessionFile => _workspace!.ClaudeSessionPath;
     private string CodexSessionFile => _workspace!.CodexSessionPath;
     public bool WorkspaceIsCurrent => ReferenceEquals(_workspace, DocumentSessions.CurrentWorkspace);
@@ -568,13 +582,9 @@ public class ChatService
         var contextedPrompt = await BuildContextedPromptAsync(prompt, documentKey, ct);
         Timings.ContextSeconds = contextWatch.Elapsed.TotalSeconds;
 
-        ChatMessage? bubble = null;
-        Task Render(string piece) => ui.InvokeAsync(() =>
-            {
-                if (bubble == null) { bubble = new ChatMessage { Role = "assistant", AssistantName = _assistantName, Text = "" }; conversation.Add(bubble); }
-                bubble.Text += piece;
-            }).Task;
-        var streamBuffer = new DeltaBuffer(Render);
+        var reply = new ReplySegments(conversation, _assistantName);
+        Task Render(string text) => ui.InvokeAsync(() => reply.Append(text)).Task;
+        var streamBuffer = StartStream(ui, reply);
 
         var toolCount = 0;
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -607,7 +617,7 @@ public class ChatService
                 onTool: tool => { toolCount++; OnRound?.Invoke(toolCount, toolCount); OnStatus?.Invoke(tool + "…"); },
                 ct, imagePath: imagePath, model: model, effort: effort, executable: SettingsStore.CodexExe,
                 onSession: id => { _codexSessionId = id; PersistCodexSession(); CheckpointCodex(true); },
-                progress: stage => OnStatus?.Invoke(stage));
+                progress: stage => OnStatus?.Invoke(stage), liveSearch: !_ephemeral);
         }
         finally
         {
@@ -633,12 +643,12 @@ public class ChatService
         if (!string.IsNullOrEmpty(res.Error))
         {
             LastRunError = res.Error;
-            await Render((bubble == null ? "" : "\n\n") + "⚠ " + res.Error);
+            await Render((!reply.HasOutput ? "" : "\n\n") + "⚠ " + res.Error);
             return;
         }
-        if (bubble == null && !string.IsNullOrEmpty(res.Text)) await Render(res.Text);
+        if (!reply.HasOutput && !string.IsNullOrEmpty(res.Text)) await Render(res.Text);
 
-        if (SettingsStore.ShowTaskDiagnostics && bubble != null)
+        if (SettingsStore.ShowTaskDiagnostics && reply.HasOutput)
         {
             var tok = res.InputTokens + res.OutputTokens;
             await Render($"\n\n— codex{(model != null ? " (" + model + ")" : "")} · {toolCount} tool calls" +
@@ -672,13 +682,9 @@ public class ChatService
         var contextedPrompt = await BuildContextedPromptAsync(prompt, documentKey, ct);
         Timings.ContextSeconds = contextWatch.Elapsed.TotalSeconds;
 
-        ChatMessage? bubble = null;
-        Task Render(string piece) => ui.InvokeAsync(() =>
-            {
-                if (bubble == null) { bubble = new ChatMessage { Role = "assistant", AssistantName = _assistantName, Text = "" }; conversation.Add(bubble); }
-                bubble.Text += piece;
-            }).Task;
-        var streamBuffer = new DeltaBuffer(Render);
+        var reply = new ReplySegments(conversation, _assistantName);
+        Task Render(string text) => ui.InvokeAsync(() => reply.Append(text)).Task;
+        var streamBuffer = StartStream(ui, reply);
 
         var toolCount = 0;
         var runWatch = System.Diagnostics.Stopwatch.StartNew();
@@ -720,14 +726,14 @@ public class ChatService
         if (!string.IsNullOrEmpty(res.Error))
         {
             LastRunError = res.Error;
-            await Render((bubble == null ? "" : "\n\n") + "⚠ " + res.Error);
+            await Render((!reply.HasOutput ? "" : "\n\n") + "⚠ " + res.Error);
             return;
         }
         // Nothing streamed (e.g. a short answer delivered only in the final result event) — show it.
-        if (bubble == null && !string.IsNullOrEmpty(res.Text))
+        if (!reply.HasOutput && !string.IsNullOrEmpty(res.Text))
             await Render(res.Text);
 
-        if (SettingsStore.ShowTaskDiagnostics && bubble != null)
+        if (SettingsStore.ShowTaskDiagnostics && reply.HasOutput)
         {
             var tok = res.InputTokens + res.OutputTokens;
             await Render($"\n\n— claude-code (subscription — no API charge) · {res.NumTurns} turns · " +
@@ -754,13 +760,8 @@ public class ChatService
         var contextWatch = System.Diagnostics.Stopwatch.StartNew();
         var contextedPrompt = await BuildContextedPromptAsync(prompt, documentKey, ct);
         Timings.ContextSeconds = contextWatch.Elapsed.TotalSeconds;
-        ChatMessage? bubble = null;
-        Task Render(string piece) => ui.InvokeAsync(() =>
-            {
-                if (bubble == null) { bubble = new ChatMessage { Role = "assistant", AssistantName = _assistantName, Text = "" }; conversation.Add(bubble); }
-                bubble.Text += piece;
-            }).Task;
-        var streamBuffer = new DeltaBuffer(Render);
+        var reply = new ReplySegments(conversation, _assistantName);
+        var streamBuffer = StartStream(ui, reply);
 
         int toolCount = 0;
         var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -879,6 +880,7 @@ public class ChatService
             finally
             {
                 _updates.Stop();
+                _visibleStream = null;
                 // Preserve partial timing on cancellation/errors as well.
                 if (!currentCounted)
                 { total.CatalogSeconds += Timings.CatalogSeconds; total.ContextSeconds += Timings.ContextSeconds;
@@ -1293,7 +1295,8 @@ public class ChatService
                 // Deliberately skipped: find_tools (handled in-process below) and anything gated by
                 // the confirmation prompt, which must be answered before the tool may run.
                 var started = new Dictionary<string, Task<string>>(StringComparer.Ordinal);
-                if (toolUses.Count > 1 && !toolUses.Any(u=>u.Name is "open_family_editor" or "reload_family_into_document"))
+                bool mixedInteractive = toolUses.Count > 1 && toolUses.Any(u => StandardKnowledge.RequiresSeparateRound(u.Name));
+                if (!mixedInteractive && toolUses.Count > 1 && !toolUses.Any(u=>u.Name is "open_family_editor" or "reload_family_into_document"))
                 {
                     foreach (var use in toolUses)
                     {
@@ -1310,6 +1313,13 @@ public class ChatService
                 foreach (var use in toolUses)
                 {
                     var name = use.Name;
+
+                    if (mixedInteractive)
+                    {
+                        resultTurn.Blocks.Add(new ChatToolResultBlock(use.Id,
+                            "No calls in this round ran. Issue each interactive plugin command or plugin_dialog alone, then check its result before continuing.", true));
+                        continue;
+                    }
 
                     // Invalid-JSON arguments (typically an alt model whose output was cut
                     // by the length limit mid-arguments) must NOT run the tool with an
@@ -1444,7 +1454,7 @@ public class ChatService
                     // only for explicitly supported image-capable providers and within the inline limit.
                     if ((!alt || ((altModelForTurn ?? SettingsStore.AltModel) == "gpt-6.3-astra" &&
                         OpenAIResponses.UsesResponses(SettingsStore.AltBaseUrl))) &&
-                        name is ("export_image" or "read_attachment" or "inspect_revit_window") && !isError)
+                        name is ("export_image" or "read_attachment" or "inspect_revit_window" or "plugin_dialog") && !isError)
                     {
                         try
                         {
@@ -1724,19 +1734,11 @@ public class ChatService
         };
 
         var aggregator = new BetaMessageContentAggregator();
-        ChatMessage? assistantBubble = null;
+        var reply = new ReplySegments(conversation, _assistantName);
 
         async Task Run(MessageCreateParams parameters)
         {
-            await using var buffer = new DeltaBuffer(text => ui.InvokeAsync(() =>
-            {
-                if (assistantBubble == null)
-                {
-                    assistantBubble = new ChatMessage { Role = "assistant", AssistantName = _assistantName, Text = "" };
-                    conversation.Add(assistantBubble);
-                }
-                assistantBubble.Text += text;
-            }).Task);
+            await using var buffer = StartStream(ui, reply);
             var stream = client.Beta.Messages.CreateStreaming(parameters, ct);
             await foreach (var ev in stream.CollectAsync(aggregator).WithCancellation(ct))
             {
@@ -1766,7 +1768,7 @@ public class ChatService
                 break;
             }
             catch (AnthropicApiException ex) when ((int)ex.StatusCode is >= 400 and < 500 &&
-                                                   assistantBubble == null && !ct.IsCancellationRequested)
+                                                   !reply.HasOutput && !ct.IsCancellationRequested)
             {
                 var error = ex.Message + " " + ex.ResponseBody;
                 if (fallback && error.Contains("fallback", StringComparison.OrdinalIgnoreCase))
@@ -1910,19 +1912,7 @@ public class ChatService
         CancellationToken ct,
         string? modelOverride = null)
     {
-        ChatMessage? assistantBubble = null;
-        // Deltas arrive on the HTTP read thread; awaiting the dispatcher operation gives
-        // backpressure — a fast local provider can't flood Revit's UI thread (same
-        // discipline as the Anthropic path).
-        await using var buffer = new DeltaBuffer(piece => ui.InvokeAsync(() =>
-        {
-            if (assistantBubble == null)
-            {
-                assistantBubble = new ChatMessage { Role = "assistant", AssistantName = _assistantName, Text = "" };
-                conversation.Add(assistantBubble);
-            }
-            assistantBubble.Text += piece;
-        }).Task);
+        await using var buffer = StartStream(ui, new ReplySegments(conversation, _assistantName));
         Task OnDelta(string piece) { buffer.Add(piece); return Task.CompletedTask; }
 
         return await _openAI.StreamTurnAsync(

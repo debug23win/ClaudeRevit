@@ -99,12 +99,12 @@ public static class CodexBackend
         "# The in-Revit pane configures this connection automatically.";
 
     public static List<string> Arguments(string url, string? sessionId, string? imagePath = null,
-        string? model = null, string? effort = null)
+        string? model = null, string? effort = null, bool liveSearch = false)
     {
         var args = new List<string> { "exec", "--json", "--ignore-user-config", "--skip-git-repo-check",
             "--sandbox", "read-only", "-c", "features.shell_tool=false", "-c", "features.multi_agent=true",
             "-c", "agents.enabled=true", "-c", "agents.max_concurrent_threads_per_session=3",
-            "-c", "web_search=\"disabled\"",
+            "-c", liveSearch ? "web_search=\"live\"" : "web_search=\"disabled\"",
             "-c", "tool_output_token_limit=4000", "-c",
             "mcp_servers.clauderevit={url=" + JsonSerializer.Serialize(url) +
             ",bearer_token_env_var=\"CLAUDEREVIT_MCP_TOKEN\",required=true,tool_timeout_sec=" + CodexToolTimeoutSec + ",default_tools_approval_mode=\"approve\"}" };
@@ -174,7 +174,7 @@ public static class CodexBackend
     public static async Task<Result> RunAsync(string prompt, string workDir, string url, string token,
         string? sessionId, Action<string> onText, Action<string> onTool, CancellationToken ct,
         string? imagePath = null, string? model = null, string? effort = null, string? executable = null, Action<string>? onSession = null,
-        Action<string>? progress = null)
+        Action<string>? progress = null, bool liveSearch = false)
     {
         var exe = ResolveExecutable(executable) ?? throw new InvalidOperationException(
             "Install the Codex desktop app and sign in with ChatGPT to use the OpenAI subscription.");
@@ -184,7 +184,7 @@ public static class CodexBackend
         await EnsureSignedInAsync(exe, workDir, ct, "Sign in to Codex with ChatGPT first. This subscription mode does not use an OpenAI API key.");
         var startedUtc = DateTime.UtcNow;
         progress?.Invoke("Codex · starting CLI and MCP…");
-        using var process = Start(exe, Arguments(url, sessionId, imagePath, model, effort), workDir, token);
+        using var process = Start(exe, Arguments(url, sessionId, imagePath, model, effort, liveSearch), workDir, token);
         using var cancel = ct.Register(() => { try { process.Kill(true); } catch { } });
         var errors = process.StandardError.ReadToEndAsync(ct); // drain concurrently to avoid pipe deadlock
         var result = new Result();

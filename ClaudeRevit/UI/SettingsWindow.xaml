@@ -52,7 +52,7 @@
                         <Border BorderBrush="#EEE" BorderThickness="0,1,0,0" Margin="0,14,0,10" />
 
                         <CheckBox x:Name="WindowInspectionBox" Margin="0,10,0,0">
-                            <TextBlock TextWrapping="Wrap" Text="Computer Use · Снимок окна Revit с подтверждением / Approve each Revit window screenshot before sharing" />
+                            <TextBlock TextWrapping="Wrap" Text="Computer Use · Снимки Revit и управление диалогами плагинов с подтверждением каждого действия / Approve each screenshot and plugin action" />
                         </CheckBox>
                         <CheckBox x:Name="AllowCodeBox" Margin="0,12,0,0"
                                   Content="Allow Claude to run code (C#, Python, custom tools)" />

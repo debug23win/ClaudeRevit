@@ -64,7 +64,7 @@ public sealed class GetBimStarterTools : IRevitTool
 public sealed class RunBimStarterCommand : IRevitTool
 {
     public string Name => "run_bimstarter_command";
-    public string Description => "Queue an installed BIMStarter ribbon command using native Revit PostCommand. Default preview=true only checks. Set preview=false to post; the plugin may open a dialog and require user input. Returns posted, NEVER completed. Wait for the user to finish the dialog, then verify model changes. No credentials or DLL reflection.";
+    public string Description => "Queue an installed BIMStarter ribbon command using native Revit PostCommand. Default preview=true only checks. Set preview=false to post; the plugin may open a dialog and require user input. Returns posted, NEVER completed. Use plugin_dialog if offered or wait for the user to finish the dialog, then verify model changes. No credentials or DLL reflection.";
     public bool RequiresTransaction => false;
     public bool RequiresConfirmation => true;
     public bool RequiresNoTurnGroup => true;

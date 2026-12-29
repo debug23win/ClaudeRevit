@@ -36,7 +36,7 @@ public class AstraPerformanceTests
     {
         var text = new StringBuilder();
         int calls = 0;
-        await using (var buffer = new DeltaBuffer(t => { text.Append(t); calls++; return Task.CompletedTask; }))
+        await using (var buffer = new DeltaBuffer(a => { a(); return Task.CompletedTask; }, t => { text.Append(t); calls++; }))
             for (int i = 0; i < 1000; i++) buffer.Add(i + " ");
         Assert.Equal(string.Concat(Enumerable.Range(0,1000).Select(i => i + " ")), text.ToString());
         Assert.InRange(calls,1,999);
