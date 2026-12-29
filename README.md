@@ -1,4 +1,28 @@
-# Claude Revit
+# ClaudeRevit
+
+**English** · [Русский](README.ru.md) · [Download](https://github.com/debug23win/ClaudeRevit/releases/latest) · [Install](#install-for-users) · [Structural workflows](docs/structural-workflows.md)
+
+Chat pane and MCP server for **Autodesk Revit 2025, 2026 and 2027** on Windows. Inspect the live model, build elements, check clashes, prepare schedules and issue drawings. Connect Codex or Claude Code via MCP, or choose an API provider. Available commands depend on Revit version, installed extensions and enabled tool groups.
+
+## What's in 4.0
+
+| Task | Guide |
+|---|---|
+| Review model data and sheets in the background | [SQLite and job controls (RU)](docs/analytics.ru.md) |
+| Build a structural frame, check a drawing set and compare PDF pages | [Structural tools](docs/structural-workflows.md) · [Step-by-step examples (RU)](docs/kr.ru.md) |
+| Configure an agent | [Codex and Responses API](docs/openai-codex.md) · [Subscription providers](docs/subscription-providers.md) |
+| Check capabilities | [ModPlus](docs/modplus.md) · [Benchmarks](docs/benchmark.md) |
+
+Try this on a copy of your project
+
+> Check structural sheets without editing. Show progress, list sheets with findings and tell me which checks were incomplete.
+
+[4.0 release notes](docs/releases/v4.0.0.md) · [3.15 and 3.16](docs/releases/v3.16.0.md)
+
+**Project history.** This project continues the work of Alexandre Roubaud (MIT), previously hosted at `roubaudal-maker/ClaudeRevit`. GitHub currently lists this repository as independent. [Preserved upstream source](https://github.com/debug23win/ClaudeRevit/tree/a215d1a3d27696f063d474ab5b460b53a0255894) · [First commit](https://github.com/debug23win/ClaudeRevit/commit/cb65606b8ec12423ae0a69ca7ffa5710b238372c) · [License](LICENSE)
+
+<details>
+<summary>Earlier release notes through 3.14</summary>
 
 **v3.14.0** adds disk-backed analytics, saved selections, drawing checks, background analysis, native benchmark grading, a bulk parameter review grid and PDF page rendering. [Release notes](docs/releases/v3.14.0.md)
 
@@ -64,13 +88,7 @@ ADSK 2019/2021 FOP references and a Samolet EIR profile. The benchmark defaults 
 Codex/ChatGPT subscription; modeller and judge models are selected independently.
 [New tools and limits](docs/advanced-bim.md) · [EIR analysis](docs/samolet-eir.md).
 
-**English** | [Русский](README.ru.md)
-
-Claude AI in Autodesk Revit — a dockable chat pane with **378 tools in Revit 2027 / 292 in Revit 2025–2026** that let Claude inspect and modify your model directly. Ask it to create walls, generate schedules, place families, dimension grids, reinforce structural elements, author parametric families, draft sketches, and more. Runs on **Revit 2025, 2026 and 2027**.
-
-Run it on the pay-per-token **Anthropic API**, on your **Claude Pro/Max subscription** (via a built-in MCP server + the Claude Code CLI — zero API cost), or on any **OpenAI-compatible** provider (DeepSeek, Gemini, OpenRouter, Groq, local Ollama…).
-
----
+</details>
 
 ## Features
 
@@ -91,7 +109,7 @@ Run it on the pay-per-token **Anthropic API**, on your **Claude Pro/Max subscrip
 - **Separate project conversations** — chat history and Claude Code/Codex sessions follow the active document. Concurrent Revit instances reserve separate history slots. Open document tabs keep independent drafts, attachments, choices and running tasks; native calls stay bound to their document.
 - **Independent MCP clients** — model reports, settings directives and cancellation belong to each connection. Settings let you select a connected client. Stop cancels this pane's queued work and waits for a running Revit operation to settle.
 - **BIMStarter, ADSK and EIR context** — live GUIDs, bindings, units, templates and schedules via `get_project_standards`; 313 BIMStarter GUIDs and 323 ADSK GUIDs (566 unique combined; 1120 edition/translation rows) via `get_shared_parameter_catalog`. `get_standard_workflows` explains counting schemes and profile differences; `validate_project_standard` performs a partial Samolet EIR audit. Workbook group recommendations do not prove live bindings.
-- **378 tools in Revit 2027 / 292 in Revit 2025–2026** spanning modeling, views, sheets, annotation, schedules, filters, families, the Family Editor, and reinforcement
+- **Revit tools** cover modeling, views, sheets, annotation, schedules, filters, families, the Family Editor, and reinforcement
 - **Multiple AI providers** — Claude (the model list is read from Anthropic's Models API for your key, like Codex's catalog; without a key the current Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5 are shown — "Refresh models" re-reads it) **or** any OpenAI-compatible endpoint: OpenAI (presets for GPT-6 Astra and GPT-5.6 Sol/Terra/Luna), DeepSeek, Google Gemini, Qwen, OpenRouter, Groq, and local **Ollama** / **LM Studio**. Pick "Alt" in the model dropdown; free and local models need no Anthropic key.
 - **OpenAI models can drive Revit too (via MCP)** — the local **Codex CLI** connects to the same MCP server, so GPT-6 Astra / GPT-5.6 Sol-Terra-Luna edit the model through the Revit tools. Cloud ChatGPT can't reach a `127.0.0.1` server, and exposing one publicly would put model editing behind nothing but a token — Codex runs on your machine, so no tunnel is needed. Follow-up messages continue the same Codex conversation, and the session survives a Revit restart.
 - **See who is driving** — replies keep their agent names. Settings show an external MCP client from its handshake and its self-reported model, which may be missing or inaccurate.
@@ -138,7 +156,7 @@ Pick whichever install path you prefer:
 
 Download **`ClaudeRevit-Setup-vX.Y.exe`** from the [latest release](https://github.com/debug23win/ClaudeRevit/releases/latest), double-click, tick the Revit versions you want → Install. Done.
 
-> Windows SmartScreen may say "Windows protected your PC" the first time (the installer isn't code-signed yet). Click **More info → Run anyway**.
+> Check the installer SHA-256 against `release-security.json` from the same release. Stop if the checksum differs or your antivirus blocks the download.
 
 ### Option B — PowerShell one-liner
 
@@ -181,6 +199,8 @@ ready-to-paste config is shown in Settings → MCP.
 ---
 
 ## Driving Revit with OpenAI models (Codex)
+
+**CLI updates.** Refresh models reloads the catalog. Model availability can change independently of the CLI version. Update the Codex desktop app for its bundled CLI. For an npm installation use `npm install -g @openai/codex@latest`. Check `codex --version` and any executable path pinned in Settings. Restart Revit after an update.
 
 Install Codex and sign in with ChatGPT. Choose **Codex · MCP**, refresh the model
 list, then select a model and reasoning effort. The pane configures the local MCP
@@ -260,7 +280,7 @@ Users get the new version with the same installer / `install.ps1` one-liner.
 
 ## Tools
 
-The plugin exposes **293 tools in Revit 2027 (378 with the opt-in ModPlus aliases) / 292 in Revit 2025–2026** to Claude across these categories:
+Tool groups can be enabled in Settings. ModPlus commands depend on the host version and installation.
 
 - **ModPlus headless (2027)** — `run_modplus_headless` for every module: 32 native operations and typed original-method pipelines (85 per-module aliases are opt-in); [coverage and limits](docs/modplus-headless.md)
 
@@ -313,4 +333,4 @@ Result/rollback integrity, paged archives and catalogs, metric conversions, guar
 
 ## License
 
-MIT — do whatever you want with it.
+[MIT](LICENSE). Retain the copyright and permission notice when redistributing.

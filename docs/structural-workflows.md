@@ -1,5 +1,15 @@
 # Native components, keyed nodes and live SPDS specifications
 
+## Structural package in 4.0
+
+1. Use `analysis_jobs` with `action=team` and explicit `sheet_ids`. Check `brief`, read each result, follow pagination and restart stale jobs. Specialist delegation depends on provider support.
+2. For an empty frame volume, preview `kr_frame` with explicit levels, column and beam symbols and increasing internal XY coordinates in millimetres. The tool creates a single storey of up to 100 nodes. Review the proposed quantities and warnings. Use the matching plan token for an approved apply. Verify connections, clashes, loads and reinforcement independently.
+3. Prepare structural plans with `generate_sheet_set`. Check schedules and dimensions. Use `audit_drawings` and preview individual layout repairs with `fix_drawing`.
+4. Preview `kr_issue` on 1–50 sheets in print order. Resolve blockers, repeat with the token and `preview=false`. A unique subfolder receives a combined PDF and JSON manifest. Check the manifest against the actual pages.
+5. Use `review_pdf` for each page. Supply `reference_attachment_id` to compare straight lines and word positions against an attached drawing. Inspect raster content, curves and typography visually. The workflow does not certify engineering safety or drafting compliance.
+
+[Examples with JSON inputs (Russian)](kr.ru.md)
+
 The v3.8.3 baseline and the development additions below use native **ViewSchedules**, with data from model
 parameters. No text-note or drafting-table snapshots are used as specifications.
 
