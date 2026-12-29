@@ -235,6 +235,14 @@ public class App : IExternalApplication
             ToolRegistry.Instance.Register(new GetScriptJournal());
             ToolRegistry.Instance.Register(new GenerateDiagnosticReport());
             ToolRegistry.Instance.Register(new GetFullResult());
+            ToolRegistry.Instance.Register(new ProjectData());
+            ToolRegistry.Instance.Register(new AnalysisJobs());
+            DocumentSessions.Closed += AnalysisJobs.Close;
+            ToolRegistry.Instance.Register(new ReviewPdf());
+            ToolRegistry.Instance.Register(new AuditDrawings());
+            ToolRegistry.Instance.Register(new ReviewParameters());
+            application.ControlledApplication.DocumentChanged += ProjectData.Changed;
+            DocumentSessions.Closed += ProjectData.Close;
             // Self-extension: create/remove persistent custom tools loaded from disk.
             ToolRegistry.Instance.Register(new SaveTool());
             ToolRegistry.Instance.Register(new DeleteTool());
@@ -410,6 +418,7 @@ public class App : IExternalApplication
                 LongDescription = "Opens or closes the dockable Claude AI chat panel."
             };
             panel.AddItem(chatButton);
+            panel.AddItem(new PushButtonData("AnalysisJobs","Задачи",assemblyPath,"ClaudeRevit.Commands.AnalysisWindowCommand"));
 
             Services.Log.Info($"ClaudeRevit started (assembly {Assembly.GetExecutingAssembly().GetName().Version}).");
             return Result.Succeeded;
@@ -479,6 +488,11 @@ public class App : IExternalApplication
     {
         try { LiveSpdsUpdater.Unregister(); } catch { }
         try { ConnectionNodeUpdater.Unregister(); } catch { }
+        application.ControlledApplication.DocumentChanged -= ProjectData.Changed;
+        DocumentSessions.Closed -= ProjectData.Close;
+        DocumentSessions.Closed -= AnalysisJobs.Close;
+        AnalysisJobs.Shutdown();
+        ProjectData.Shutdown();
         ChatWindowHost.Shutdown();
         // Events registered in OnStartup must be unregistered here (Revit add-in contract).
         try { application.ControlledApplication.DocumentChanged -= Tools.ToolDispatcher.InvalidateLevels; } catch { }

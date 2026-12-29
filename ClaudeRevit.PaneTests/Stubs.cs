@@ -127,7 +127,7 @@ namespace ClaudeRevit.Services
         public static Action<string>? Status;
         public static Action<BenchmarkResult>? Result;
         public static Task RunAsync(BenchmarkExecution execution, IReadOnlyList<BenchmarkTask> tasks, BenchmarkExecution judge, string runStamp,
-            bool resetBetweenTasks, int maxRoundsPerTask, int maxSecondsPerTask, Action<string> onStatus, Action<BenchmarkResult> onResult, CancellationToken ct)
+            bool resetBetweenTasks, int maxRoundsPerTask, int maxSecondsPerTask, Action<string> onStatus, Action<BenchmarkResult> onResult, CancellationToken ct, bool objectiveBasics = false)
         { Execution = execution; Judge = judge; Status = onStatus; Result = onResult; return Pending.Task.WaitAsync(ct); }
     }
     public static class Log { public static string ReadTail()=>"test log"; public static void Error(string message, Exception ex) => Console.Error.WriteLine(message + ": " + ex.Message); }

@@ -219,7 +219,7 @@ public partial class BenchmarkWindow : Window
                         (graded > 0 ? $"Quality {qualitySum / graded:0.0} · Speed {speedSum / graded:0.0} · Total {scoreSum / graded:0.0}/100 · " : "") +
                         $"{tokens:N0} tokens · {seconds:0.0}s";
                 },
-                ct: _cts.Token);
+                ct: _cts.Token, objectiveBasics: NativeGradeBox.IsChecked == true);
 
             var distributions=BenchmarkStatistics.Group(_results);
             SummaryText.Text = "Done — " + SummaryText.Text;

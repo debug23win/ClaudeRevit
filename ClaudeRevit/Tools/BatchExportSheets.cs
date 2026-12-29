@@ -102,9 +102,9 @@ public class BatchExportSheets : IRevitTool
         {
             var opts = new PDFExportOptions
             {
-                Combine = combined,
+                Combine = true,
                 // Revit otherwise invents its own name from the view/sheet — we want the template.
-                FileName = combined ? Sanitize(Render(template!, doc, sheets[0])) : null,
+                FileName = Sanitize(Render(template!, doc, sheets[0])),
                 HideCropBoundaries = true,
                 HideScopeBoxes = true,
                 HideReferencePlane = true,
@@ -116,8 +116,8 @@ public class BatchExportSheets : IRevitTool
             {
                 try
                 {
-                    doc.Export(folder, sheets.Select(s => s.Id).ToList(), opts);
-                    written.Add(new { sheets = sheets.Count, file = opts.FileName + ".pdf" });
+                    if(!doc.Export(folder, sheets.Select(s => s.Id).ToList(), opts)) throw new IOException("PDF export failed.");
+                    written.Add(new { sheets = sheets.Count, pdf_id=ReviewPdf.Register(Services.DocumentSessions.Key(doc),folder,opts.FileName,sheets.Count), file = opts.FileName + ".pdf" });
                 }
                 catch (Exception ex) { failures.Add(new { sheet = "(combined)", reason = Short(ex.Message) }); }
             }
@@ -129,8 +129,8 @@ public class BatchExportSheets : IRevitTool
                     try
                     {
                         opts.FileName = fileName;
-                        doc.Export(folder, new List<ElementId> { sh.Id }, opts);
-                        written.Add(new { sheet = sh.SheetNumber, file = fileName + ".pdf" });
+                        if(!doc.Export(folder, new List<ElementId> { sh.Id }, opts)) throw new IOException("PDF export failed.");
+                        written.Add(new { sheet = sh.SheetNumber, pdf_id=ReviewPdf.Register(Services.DocumentSessions.Key(doc),folder,fileName,1), file = fileName + ".pdf" });
                     }
                     catch (Exception ex) { failures.Add(new { sheet = sh.SheetNumber, reason = Short(ex.Message) }); }
                 }

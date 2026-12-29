@@ -73,6 +73,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Build failed for Revit $rv" }
             $src = "ClaudeRevit\bin\Release\release"
             if (-not (Test-Path $src)) { throw "Staging folder not found for Revit $rv at $src" }
+            foreach ($file in 'PdfReview/ClaudeRevit.PdfReview.exe','PdfReview/Microsoft.Windows.SDK.NET.dll','Microsoft.Data.Sqlite.dll','SQLitePCLRaw.provider.winsqlite3.dll') {
+              if (-not (Test-Path "$src/$file")) { throw "Missing $file for Revit $rv" }
+            }
             $dst = "installer\payload\$rv"
             New-Item -ItemType Directory -Force -Path $dst | Out-Null
             Copy-Item "$src\*" $dst -Recurse -Force

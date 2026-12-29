@@ -1454,7 +1454,7 @@ public class ChatService
                     // only for explicitly supported image-capable providers and within the inline limit.
                     if ((!alt || ((altModelForTurn ?? SettingsStore.AltModel) == "gpt-6.3-astra" &&
                         OpenAIResponses.UsesResponses(SettingsStore.AltBaseUrl))) &&
-                        name is ("export_image" or "read_attachment" or "inspect_revit_window" or "plugin_dialog") && !isError)
+                        name is ("export_image" or "read_attachment" or "inspect_revit_window" or "plugin_dialog" or "review_pdf") && !isError)
                     {
                         try
                         {

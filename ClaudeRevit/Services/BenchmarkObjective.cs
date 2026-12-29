@@ -118,6 +118,14 @@ public static class BenchmarkObjective
         { Add("complete evidence",null,"Malformed or missing independent evidence: "+ex.Message,3); }
         return new(Version,checks);
     }
+    public static BenchmarkVerdict Grade(ObjectiveReport report)
+    {
+        var details=string.Join(", ", report.Checks.Where(c=>c.Status!="passed").Select(c=>c.Name));
+        if(report.Checks.Count==0 || report.Incomplete>0)
+            return new(false,0,"Incomplete native evidence: "+details,false);
+        return new(report.Passed,report.Ceiling,$"Native checks {report.Checks.Count-report.Failed}/{report.Checks.Count} "+details,true);
+    }
+
     public static BenchmarkVerdict Apply(BenchmarkVerdict judge, ObjectiveReport report)
     {
         if(!judge.Graded)return judge;

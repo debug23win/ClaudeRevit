@@ -29,6 +29,9 @@
     <Compile Include="..\ClaudeRevit\Services\TrussLayout.cs" Link="src\TrussLayout.cs" />
     <Compile Include="..\ClaudeRevit\Services\SectionProfile.cs" Link="src\SectionProfile.cs" />
     <Compile Include="..\ClaudeRevit\Services\SpdsTables.cs" Link="src\SpdsTables.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="8.0.22" />
+    <PackageReference Include="SQLitePCLRaw.provider.sqlite3" Version="2.1.11" />
+    <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="2.1.11" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <Compile Include="..\ClaudeRevit\Services\AttachmentReader.cs" Link="AttachmentReader.cs" />
     <Compile Include="..\ClaudeRevit\Services\AttachmentStore.cs" Link="AttachmentStore.cs" />
@@ -113,4 +116,9 @@
     <Compile Include="..\ClaudeRevit\UI\ChatMessage.cs" Link="src\ChatMessage.cs" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../ClaudeRevit/Services/AnalysisPlan.cs" Link="src/AnalysisPlan.cs" />
+    <Compile Include="../ClaudeRevit/Services/SheetChecks.cs" Link="src/SheetChecks.cs" />
+    <Compile Include="../ClaudeRevit/Services/ProjectIndex.cs" Link="src/ProjectIndex.cs" />
+  </ItemGroup>
 </Project>

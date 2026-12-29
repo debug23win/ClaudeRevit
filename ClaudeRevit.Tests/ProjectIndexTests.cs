@@ -1,0 +1,66 @@
+using ClaudeRevit.Services;
+using System.Text.Json;
+using Xunit;
+namespace ClaudeRevit.Tests;
+
+public sealed class ProjectIndexTests : IDisposable
+{
+    static ProjectIndexTests()
+    {
+        if(OperatingSystem.IsLinux())
+            System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(typeof(SQLitePCL.SQLite3Provider_sqlite3).Assembly,
+                (name,_,_)=>name=="sqlite3"?System.Runtime.InteropServices.NativeLibrary.Load("libsqlite3.so.0"):IntPtr.Zero);
+    }
+    readonly string root = Directory.CreateTempSubdirectory().FullName;
+    public void Dispose()=>Directory.Delete(root,true);
+    private ProjectIndex Open()=>new(Path.Combine(root,"cache.db"));
+    static IndexRow Row(int i,string mark="m")=>new(i,"uid"+i,"walls","Стена",7,3,mark,2,4,i);
+    [Fact]
+    public void LargeSelectionDoesNotExpandTheReturnedPageOrSurviveARebuildAsCurrent()
+    {
+        const int count=50000;
+        using(var db=Open())
+        {
+            db.Sync(Enumerable.Range(1,count).Select(i=>Row(i)),null,1,default);
+            using var response=JsonDocument.Parse(db.Read(new("query",Limit:count),1,default));
+            Assert.Equal(200,response.RootElement.GetProperty("rows").GetArrayLength());
+            using var aggregate=JsonDocument.Parse(db.Read(new("aggregate"),1,default));
+            Assert.Equal(count,aggregate.RootElement.GetProperty("rows")[0].GetProperty("elements").GetInt32());
+        }
+        using var reopened=Open();
+        Assert.Equal(1,reopened.Revision("live"));
+        reopened.Sync([Row(9)],null,2,default);
+        using var changed=JsonDocument.Parse(reopened.Read(new("query"),2,default));
+        Assert.Equal(1,changed.RootElement.GetProperty("rows").GetArrayLength());
+    }
+    [Fact]
+    public void SnapshotRemainsHistoricalAndDeltaIsAtomic()
+    {
+        using var db=Open();
+        db.Sync([Row(1),Row(2)],null,1,default);
+        var key=JsonDocument.Parse(db.Read(new("save"),1,default)).RootElement.GetProperty("result_id").GetString()!;
+        Assert.Throws<InvalidOperationException>(()=>db.Read(new("query"),2,default));
+        Assert.ThrowsAny<Exception>(()=>db.Sync([Row(2),Row(2)],[1,2],2,default));
+        Assert.Equal(1,db.Revision("live"));
+        db.Sync([Row(2,"x"),Row(3)],[1,2,3],2,default);
+        var diff=db.Read(new("compare",key,"live"),2,default);
+        foreach(var change in new[]{"removed","added","modified","\"stale\":true"})Assert.Contains(change,diff);
+        Assert.Contains("\"other_mark\":\"x\"",db.Read(new("join",key,"live"),2,default));
+        Assert.Contains("\"total\":5",db.Read(new("aggregate",Group:"category,level_id"),2,default));
+        Assert.Contains("\"next_offset\":1",db.Read(new("query",Limit:1),2,default));
+        db.Read(new("drop",key),2,default);
+        Assert.Equal(-1,db.Revision(key));
+    }
+    [Fact]
+    public void ValuesAreBoundAndCancelledSyncNeverPublishes()
+    {
+        using var db=Open();
+        db.Sync([Row(1,"=A1")],null,1,default);
+        Assert.Throws<ArgumentException>(()=>db.Read(new("aggregate",Group:"name; DELETE FROM versions"),1,default));
+        Assert.Contains("\"rows\":[]",db.Read(new("query",Category:"' OR 1=1"),1,default));
+        Assert.Throws<OperationCanceledException>(()=>db.Sync([],null,2,new CancellationToken(true)));
+        Assert.Equal(1,db.Revision("live"));
+        var csv=JsonDocument.Parse(db.Read(new("export"),1,default)).RootElement.GetProperty("csv").GetString()!;
+        Assert.Contains("'=A1",File.ReadAllText(csv));
+    }
+}

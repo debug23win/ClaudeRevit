@@ -67,13 +67,14 @@ public class ExportPdf : IRevitTool
             ZoomPercentage = 100
         };
 
-        doc.Export(outDir, viewIds, options);
+        if(!doc.Export(outDir, viewIds, options)) throw new IOException("PDF export failed.");
 
         return Services.Json.Serialize(new
         {
             view_count = viewIds.Count,
             output_dir = outDir,
             base_name = baseName,
+            pdf_id=combine?ReviewPdf.Register(Services.DocumentSessions.Key(doc),outDir,baseName,viewIds.Count):null,
             combined = combine
         });
     }

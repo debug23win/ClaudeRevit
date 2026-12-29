@@ -97,6 +97,11 @@ public class ToolDispatcher : IExternalEventHandler
         IReadOnlyDictionary<string, JsonElement> input,
         CancellationToken ct = default, string? documentKey = null)
     {
+        if(name=="analysis_jobs" && _registry.Get(name) is AnalysisJobs manager && ToolPolicy.IsEnabled(manager))
+        {
+            var key=documentKey??Services.DocumentSessions.CurrentDocumentKey;
+            return Task.Run(()=>Services.ToolResult.Complete(AnalysisJobs.Control(key,input)),ct);
+        }
         // A modal plugin window can block all Revit ExternalEvents.
         if (name is "browse_web" or "plugin_dialog")
         {
@@ -105,6 +110,12 @@ public class ToolDispatcher : IExternalEventHandler
                 return Task.FromResult(Services.ToolResult.Failure("tool_disabled", "Unavailable in this session."));
             return worker is BrowseWeb ? Services.BrowserReader.ReadAsync(input, ct)
                 : PluginDialog.RunAsync(input, documentKey ?? Services.DocumentSessions.CurrentDocumentKey, Services.McpSession.Executing, ct);
+        }
+        if (name == "review_pdf" && _registry.Get(name) is ReviewPdf pdf && ToolPolicy.IsEnabled(pdf))
+        {
+            var key=documentKey??Services.DocumentSessions.CurrentDocumentKey;
+            var channel=Services.McpSession.Executing?.ChannelId;
+            return Task.Run(()=>ReviewPdf.ReadAsync(input,key,channel,ct),ct);
         }
         if (name == "read_attachment" && _registry.Get(name) is ReadAttachment attachmentTool)
         {

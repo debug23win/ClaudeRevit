@@ -21,6 +21,18 @@ public class BenchmarkRunnerTests : IDisposable
     private Task Run(IReadOnlyList<BenchmarkTask> tasks, List<BenchmarkResult> rows, CancellationToken ct = default) =>
         BenchmarkRunner.RunAsync(new("api", "test"), tasks, new("api", "judge"), "run", true, 60, 0, _ => { }, rows.Add, ct, Path.Combine(_root, "results.jsonl"));
     [Fact]
+    public async Task NativeBasicGradeIgnoresUnavailableJudge()
+    {
+        ChatService.Grade = "unavailable";
+        ChatService.Send = _ => { _dispatcher.LevelCreated=true;return Task.CompletedTask; };
+        var rows=new List<BenchmarkResult>();
+        await BenchmarkRunner.RunAsync(new("api","test"),[BenchmarkTasks.All[0]],new("api","judge"),
+            "run",true,60,0,_=>{},rows.Add,default,Path.Combine(_root,"results.jsonl"),objectiveBasics:true);
+        Assert.True(rows.Single().NativeJudge);
+        Assert.Equal(100,rows.Single().Quality);
+        Assert.False(BenchmarkObjective.Grade(new("test",[new("missing","incomplete","")])).Graded);
+    }
+    [Fact]
     public async Task SkipsWrongDocumentAndWritesQualitySpeedAndFormulaWithoutInventedPoints()
     {
         ChatService.Send = _ => { Assert.Equal("test-document-scratch", DocumentSessions.CurrentDocumentKey); _dispatcher.LevelCreated = true; return Task.CompletedTask; };

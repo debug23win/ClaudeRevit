@@ -26,6 +26,9 @@ public sealed class BenchmarkResult
     public double Seconds { get; init; }
     public int ReferenceSeconds { get; init; }
     public string ReferenceSource { get; init; } = "provisional task reference";
+    public bool NativeJudge {get;init;}
+    public long? FirstRevitMs {get;init;}
+    public long? FirstCliMs {get;init;}
     public int Rounds { get; init; }
     public long Tokens { get; init; }
     public string UsageScope { get; init; } = "unavailable";
@@ -67,7 +70,7 @@ public static class BenchmarkRunner
         BenchmarkExecution execution, IReadOnlyList<BenchmarkTask> tasks,
         BenchmarkExecution judge, string runStamp, bool resetBetweenTasks,
         int maxRoundsPerTask, int maxSecondsPerTask,
-        Action<string> onStatus, Action<BenchmarkResult> onResult, CancellationToken ct, string? resultsPath = null)
+        Action<string> onStatus, Action<BenchmarkResult> onResult, CancellationToken ct, string? resultsPath = null, bool objectiveBasics = false)
     {
         _ = execution.Tag; _ = judge.Tag; // validate before suppression or any model changes
         if (Interlocked.CompareExchange(ref _running, 1, 0) != 0) throw new InvalidOperationException("A benchmark is already running.");
@@ -176,11 +179,13 @@ public static class BenchmarkRunner
                 var evidence=JsonSerializer.Deserialize<Dictionary<string,object?>>(after)!;
                 evidence["modelling_revit_execution_seconds"]=chat.Timings.RevitExecutionSeconds;
                 after=JsonSerializer.Serialize(evidence);
-                onStatus($"{task.Id} · {task.Title} · grading…");
+                var deterministic = objectiveBasics && task.Id is "B0" or "B1" or "B2" or "B3" or "B4" or "B5" or "B6";
+                onStatus($"{task.Id} · {task.Title} · " + (deterministic ? "checking native evidence…" : "grading…"));
                 var verdict = error != null ? new BenchmarkVerdict(false, 0, "Run error: " + Truncate(error, 200), true)
+                    : deterministic ? BenchmarkObjective.Grade(objective)
                     : await JudgeAsync(judgeChat, judge, task, before, after, finalText, ct, log);
                 log.Write("judge_verdict", verdict);
-                verdict = BenchmarkObjective.Apply(verdict, objective);
+                if(!deterministic) verdict = BenchmarkObjective.Apply(verdict, objective);
                 if (budgetStopped) verdict = verdict with { Reason = "[task budget reached] " + verdict.Reason };
                 if (scopeStarted)
                 {
@@ -192,7 +197,7 @@ public static class BenchmarkRunner
                 var metrics = chat.LastTask;
                 var seed=BenchmarkStatistics.SeedFingerprint(before);
                 var environment=BenchmarkStatistics.EnvironmentKey(InitialVersion(before));
-                var comparison=$"v3|{judge.Tag}|{judge.Effort}|{maxRoundsPerTask}|{maxSecondsPerTask}|{resetBetweenTasks}|{BenchmarkObjective.Version}";
+                var comparison=deterministic ? $"native|{maxRoundsPerTask}|{maxSecondsPerTask}|{resetBetweenTasks}|{BenchmarkObjective.Version}" : $"v3|{judge.Tag}|{judge.Effort}|{maxRoundsPerTask}|{maxSecondsPerTask}|{resetBetweenTasks}|{BenchmarkObjective.Version}";
                 var reference=BenchmarkCalibration.Resolve(task.Id,seed,environment,comparison,task.ReferenceSeconds);
                 var points = BenchmarkScoring.Calculate(verdict, seconds, reference.Seconds);
                 var row = new BenchmarkResult
@@ -203,6 +208,7 @@ public static class BenchmarkRunner
                     Seconds = seconds, ReferenceSeconds = reference.Seconds, ReferenceSource = reference.Source,
                     UsageScope = metrics?.UsageScope ?? "unavailable", Rounds = metrics?.Rounds ?? 0, Tokens = (metrics?.InputTokens ?? 0) + (metrics?.OutputTokens ?? 0),
                     Time = seconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "s", Reason = verdict.Reason, Timings = chat.Timings,
+                    NativeJudge=deterministic, FirstCliMs=firstCall<0?null:firstCall, FirstRevitMs=firstRevit<0?null:firstRevit,
                     Objective=objective, SeedFingerprint=seed, EnvironmentKey=environment, ComparisonKey=comparison
                 };
                 Append(row, execution, judge, runStamp, verdict.Pass, metrics?.InputTokens ?? 0, metrics?.OutputTokens ?? 0, row.Rounds, seconds, resultsPath, maxRoundsPerTask, maxSecondsPerTask, resetBetweenTasks);
@@ -347,9 +353,11 @@ public static class BenchmarkRunner
                 backend = execution.Backend,
                 requested_model = execution.Model,
                 effort = execution.Effort,
-                judge_backend = judge.Backend,
-                judge_model = judge.Model,
-                judge_effort = judge.Effort,
+                first_revit_dispatch_ms = r.FirstRevitMs,
+                first_cli_call_ms = r.FirstCliMs,
+                judge_backend = r.NativeJudge?"native":judge.Backend,
+                judge_model = r.NativeJudge?null:judge.Model,
+                judge_effort = r.NativeJudge?null:judge.Effort,
                 models_used = r.Model,
                 verdict = r.Verdict,
                 graded = r.Score.HasValue,

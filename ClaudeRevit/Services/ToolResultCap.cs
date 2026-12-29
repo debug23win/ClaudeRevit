@@ -11,7 +11,7 @@ public static class ToolResultCap
     public const int HeadChars = 30_000;
     private static readonly string[] Controls =
     ["ok", "succeeded", "preview", "committed", "rolledBack", "rolled_back", "execution_status",
-     "rejected", "idsTemporary", "modelModified", "plan_token", "errorCode", "status"];
+     "stale", "revision", "current_revision", "next_offset", "next_finding_offset", "incomplete_checks", "rejected", "idsTemporary", "modelModified", "plan_token", "errorCode", "status"];
 
     public static string Apply(string result, string toolName)
     {

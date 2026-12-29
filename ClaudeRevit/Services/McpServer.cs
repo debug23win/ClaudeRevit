@@ -512,7 +512,7 @@ public static class McpServer
 
         // Auto-resolve Revit warning/error dialogs for the span of this call — the MCP client
         // (Claude Code) drives unattended, so a modal would otherwise stall the whole session.
-        var suppress = name != "browse_web" && !StandardKnowledge.RequiresSeparateRound(name!);
+        var suppress = name is not ("browse_web" or "analysis_jobs" or "review_pdf" or "review_parameters") && !StandardKnowledge.RequiresSeparateRound(name!);
         if (suppress) ToolDispatcher.PushSuppress();
         var toolWait = Stopwatch.StartNew();
         try

@@ -1,5 +1,7 @@
 # Claude Revit
 
+**v3.14.0** adds disk-backed analytics, saved selections, drawing checks, background analysis, native benchmark grading, a bulk parameter review grid and PDF page rendering. [Release notes](docs/releases/v3.14.0.md)
+
 **v3.13.0** adds ordered chat follow-ups, live ModPlus and BIM‑STARTER ribbon checks, approved plugin dialog actions and browsing with Edge WebView2. [Release notes](docs/releases/v3.13.0.md)
 
 **v3.11.0:** Claude model lists come from Anthropic's Models API (current Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5 without a key), Auto runs Sonnet 5.5 with an Opus 5.5 advisor, benchmark **Open log** / **Log folder** buttons, and a new drawing's chat keeps your agent and model. [Release notes](docs/releases/v3.11.0.md).

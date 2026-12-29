@@ -1,0 +1,37 @@
+using Windows.Data.Pdf;
+using Windows.Storage;
+using Windows.Storage.Streams;
+using Windows.Graphics.Imaging;
+using System.Text.Json;
+
+// Render only the requested page. Never load the PDF or the entire set as managed byte arrays.
+try
+{
+    var pdf = await PdfDocument.LoadFromFileAsync(await StorageFile.GetFileFromPathAsync(args[0]));
+    using var page = pdf.GetPage(uint.Parse(args[1])-1);
+    using var stream = new InMemoryRandomAccessStream();
+    var scale = 1800d / Math.Max(page.Size.Width,page.Size.Height);
+    uint w = (uint)Math.Clamp(Math.Round(page.Size.Width*scale),1,1800);
+    uint h = (uint)Math.Clamp(Math.Round(page.Size.Height*scale),1,1800);
+    await page.RenderToStreamAsync(stream,new PdfPageRenderOptions{
+        DestinationWidth=w,DestinationHeight=h,BitmapEncoderId=BitmapEncoder.PngEncoderId });
+    stream.Seek(0);
+    var decoder=await BitmapDecoder.CreateAsync(stream);
+    var pixels=(await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Ignore,new BitmapTransform(),
+        ExifOrientationMode.IgnoreExifOrientation,ColorManagementMode.DoNotColorManage)).DetachPixelData();
+    int dark=0,edge=0;
+    for(int i=0;i<pixels.Length;i+=4)
+    {
+        if(Math.Min(pixels[i],Math.Min(pixels[i+1],pixels[i+2]))>=225) continue;
+        dark++;
+        int x=(i/4)%(int)w,y=(i/4)/(int)w;
+        if(x<2||y<2||x>=w-2||y>=h-2) edge++;
+    }
+    stream.Seek(0);
+    using(var file=new FileStream(args[2],FileMode.CreateNew,FileAccess.Write))
+        await stream.AsStreamForRead().CopyToAsync(file);
+    Console.WriteLine(JsonSerializer.Serialize(new {pages=pdf.PageCount,width=w,height=h,ink_fraction=(double)dark/(w*h),
+        possible_blank=dark<30,possible_clipping=edge>10}));
+    return 0;
+}
+catch(Exception e){ Console.Error.WriteLine(e.Message); return 1; }

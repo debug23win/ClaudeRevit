@@ -57,6 +57,7 @@
                 <Button Content="Calibrate reference" Click="Calibrate_Click" Padding="6,2" Margin="0,0,8,0" ToolTip="Save medians from at least five comparable passes with quality >=90. Requires fresh copies." />
                 <Button x:Name="RunButton" Content="Run benchmark" Width="130" Height="28" Click="RunButton_Click" />
                 <Button x:Name="CancelButton" Content="Stop" Width="70" Height="28" Margin="8,0" Click="CancelButton_Click" IsEnabled="False" />
+                <CheckBox x:Name="NativeGradeBox" Content="B0–B6 без AI-судьи" ToolTip="Use native before/after evidence for basic tasks. Incomplete evidence stays ungraded." VerticalAlignment="Center" Margin="8,0" />
                 <CheckBox x:Name="ResetBox" Content="Use fresh document copy per task" IsChecked="True" VerticalAlignment="Center" Margin="8,0" />
             </WrapPanel>
             <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" FontSize="11" Margin="0,0,0,8"
@@ -97,6 +98,7 @@
                 <DataGridTextColumn Header="Quality" Binding="{Binding Quality}" Width="58" />
                 <DataGridTextColumn Header="Speed" Binding="{Binding Speed}" Width="58" />
                 <DataGridTextColumn Header="Total /100" Binding="{Binding Score}" Width="72" />
+                <DataGridTextColumn Header="1st Revit ms" Binding="{Binding FirstRevitMs}" Width="84" />
                 <DataGridTextColumn Header="Rounds" Binding="{Binding Rounds}" Width="60" />
                 <DataGridTextColumn Header="Tokens" Binding="{Binding Tokens}" Width="80" />
                 <DataGridTextColumn Header="Time" Binding="{Binding Time}" Width="60" />

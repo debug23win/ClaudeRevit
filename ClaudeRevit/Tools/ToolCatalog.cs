@@ -23,6 +23,9 @@ public static class ToolCatalog
     public static string CategoryOf(IRevitTool tool)
     {
         var n = tool.GetType().Name;
+        if(n is "AuditDrawings") return "Documentation";
+        if(n is "ReviewPdf") return "Export";
+        if(n is "ReviewParameters") return "Modeling";
         if (tool.Name.StartsWith("modplus_mpr", StringComparison.Ordinal)) return "ModPlus headless";
         if (tool.Name == "run_modplus_headless" || n == "RunModPlusHeadless") return "ModPlus";
         if (n is "GetModPlusTools" or "GetModPlusAlgorithm" or "ModPlusSumParameters" or "RunModPlusCommand") return "ModPlus";

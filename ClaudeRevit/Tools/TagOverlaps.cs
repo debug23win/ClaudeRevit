@@ -30,14 +30,12 @@ internal static class TagLayout
         return boxes;
     }
 
-    public static List<(Box A, Box B)> Pairs(List<Box> boxes, double gap)
+    public static IEnumerable<(Box A, Box B)> Pairs(List<Box> boxes, double gap)
     {
-        var pairs = new List<(Box, Box)>();
         var sorted = boxes.OrderBy(b => b.MinX).ToList();
         for (var i = 0; i < sorted.Count; i++)
             for (var j = i + 1; j < sorted.Count && sorted[j].MinX < sorted[i].MaxX + gap; j++)
-                if (sorted[i].Overlaps(sorted[j], gap)) pairs.Add((sorted[i], sorted[j]));
-        return pairs;
+                if (sorted[i].Overlaps(sorted[j], gap)) yield return (sorted[i], sorted[j]);
     }
 
     // Nearest free spot first: rings of growing radius in 8 directions, so a tag moves as little
@@ -77,12 +75,18 @@ public sealed class FindTagOverlaps : IRevitTool
         var view = TagLayout.View(doc, app, input);
         var gap = (ToolInput.OptionalDouble(input, "gap_mm") ?? 0) / Units.MmPerFoot * Math.Max(1, view.Scale);
         var boxes = TagLayout.Boxes(doc, view);
-        var pairs = TagLayout.Pairs(boxes, gap);
+        var pairs = new List<long[]>();
+        int count=0;
+        foreach(var pair in TagLayout.Pairs(boxes,gap))
+        {
+            if((count & 1023)==0) ToolContext.ThrowIfCancelled();
+            if(count++<300) pairs.Add([pair.A.Id.Value,pair.B.Id.Value]);
+        }
         return Services.Json.Serialize(new
         {
-            view = view.Name, tags = boxes.Count, overlapping_pairs = pairs.Count,
-            pairs = pairs.Take(300).Select(p => new[] { p.A.Id.Value, p.B.Id.Value }),
-            truncated = pairs.Count > 300
+            view = view.Name, tags = boxes.Count, overlapping_pairs = count,
+            pairs,
+            truncated = count > 300
         });
     }
 }
