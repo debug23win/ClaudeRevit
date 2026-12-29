@@ -10,10 +10,14 @@ namespace ClaudeRevit.Tools;
 public sealed class ReviewPdf : IRevitTool
 {
     public string Name => "review_pdf";
-    public string Description => "Render an actual exported PDF page for visual inspection. Use pdf_id from batch_export_sheets or combined export_pdf. Check text, clipping, overlaps and page count; edge and blank flags are heuristics. One page per call.";
+    public string Description => "Render an actual exported PDF page for visual inspection. Use pdf_id from batch_export_sheets or combined export_pdf. Check text, clipping, overlaps and page count; edge and blank flags are heuristics. One page per call. Optional reference_attachment_id compares a PDF from this chat with the export by straight edges and words.";
     public bool RequiresTransaction => false;
     public InputSchema InputSchema => NativeToolUtil.Schema(new()
     {
+        ["reference_attachment_id"] = NativeToolUtil.Field("string","Optional PDF attachment to compare"),
+        ["reference_page"] = NativeToolUtil.Field("integer","Defaults to export page"),
+        ["tolerance_mm"] = NativeToolUtil.Field("number","Paper tolerance 0.01..10, default 0.3 mm"),
+        ["alignment"] = NativeToolUtil.Any("Optional two [reference_x,reference_y,export_x,export_y] pairs in PDF points for rotation, scale and shift."),
         ["pdf_id"] = NativeToolUtil.Field("string", "Export receipt for this document"),
         ["page"] = NativeToolUtil.Field("integer", "1-based, default 1")
     }, "pdf_id");
@@ -67,12 +71,32 @@ public sealed class ReviewPdf : IRevitTool
             if (process.ExitCode != 0) return ToolResult.Failure("pdf_render", await stderr);
             using var report = JsonDocument.Parse(await stdout);
             var metrics = report.RootElement;
+            object? comparison=null;
+            if (input.ContainsKey("reference_attachment_id"))
+            {
+                if (ToolRegistry.Instance.Get("read_attachment") is not ReadAttachment reader || !ToolPolicy.IsEnabled(reader))
+                    throw new ToolInputException("Attachment reading disabled.");
+                var scope=channel==null ? AttachmentStore.CurrentScope : McpTurnChannel.Find(channel)?.AttachmentScope;
+                var path=AttachmentStore.LocalPath(scope,ToolInput.RequiredString(input,"reference_attachment_id"));
+                if (!path.EndsWith(".pdf",StringComparison.OrdinalIgnoreCase)) throw new ToolInputException("Expected a PDF attachment.");
+                var transform=Similarity.FromScale(1,default,default);
+                if(input.TryGetValue("alignment",out var pairs))
+                {
+                    var points=pairs.EnumerateArray().Select(p=>p.EnumerateArray().Select(n=>n.GetDouble()).ToArray()).ToArray();
+                    if(points.Length!=2 || points.Any(a=>a.Length!=4 || a.Any(n=>!double.IsFinite(n))))throw new ToolInputException("Expected two pairs.");
+                    Pt P(int row,int col)=>new(points[row][col],points[row][col+1]);
+                    transform=Similarity.FromPairs(P(0,0),P(0,2)*Similarity.MmPerPoint,P(1,0),P(1,2)*Similarity.MmPerPoint);
+                }
+                var reference=PdfDrawing.Read(path,ToolInput.OptionalInt(input,"reference_page")??page,40000,ct);
+                var actual=PdfDrawing.Read(receipt.File,page,40000,ct);
+                comparison=DrawingDiff.Compare(reference,actual,transform,input.TryGetValue("tolerance_mm",out var t)?t.GetDouble():.3,ct);
+            }
             var image = ViewImageStore.Register(await File.ReadAllBytesAsync(target, ct).ConfigureAwait(false), doc, channel);
             if (image == null) return ToolResult.Failure("image_size", "Rendered image exceeds 5 MB.");
             return Json.Serialize(new
             {
                 page,
-                metrics,
+                metrics, comparison,
                 expected_pages = receipt.Pages,
                 page_count_matches = metrics.GetProperty("pages").GetInt32() == receipt.Pages,
                 image_id = image,

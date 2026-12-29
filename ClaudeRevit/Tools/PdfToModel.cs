@@ -97,6 +97,7 @@ public sealed class PdfToModel : IRevitTool
             return Json.Serialize(summary);
         }
 
+        if (page.Truncated) throw new ToolInputException("Page extraction truncated. Split or simplify the PDF before creating elements.");
         var level = Circulation.Level(doc, input, "level");
         if (walls.Count > 3000) throw new ToolInputException($"{walls.Count} wall candidates — narrow region_pdf or wall_thickness_mm first.");
         var height = Num("wall_height_mm", 3000) / Units.MmPerFoot;

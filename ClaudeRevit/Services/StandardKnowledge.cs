@@ -14,6 +14,7 @@ public static class StandardKnowledge
         name is "run_modplus_command" or "run_bimstarter_command" or "plugin_dialog" or "review_parameters";
 
     public const string AgentRules =
+        "For drawing comparisons call review_pdf with reference_attachment_id, check vector_comparable, align by two known points if needed and inspect the image as well. " +
         "For long independent reviews use analysis_jobs(action=team,sheet_ids), then brief and result. Only use current completed evidence, follow next offsets and disclose incomplete coverage. " +
         "When subagents are available on complex jobs, hand model warnings to a model checker, quantity groups to a quantity checker and sheet findings to a drawing checker. Give each only its read-only snapshot and step IDs. Require a short list of element IDs, evidence, uncertainties and blockers. Main agent reconciles conflicts against live data and owns all edits. " +
         "Use project_data facts for parameters, types, transformed linked RVT geometry, relations, drawings and warnings. Check health for revision and memory. " +

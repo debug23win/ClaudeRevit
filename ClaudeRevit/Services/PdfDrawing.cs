@@ -72,7 +72,7 @@ public sealed record Similarity(double Scale, double Rotation, double Tx, double
 
 public static class PdfDrawing
 {
-    public static PdfVectorPage Read(string path, int pageNumber, int maxSegments = 100_000)
+    public static PdfVectorPage Read(string path, int pageNumber, int maxSegments = 100_000, CancellationToken ct = default)
     {
         using var pdf = PdfDocument.Open(path);
         if (pageNumber < 1 || pageNumber > pdf.NumberOfPages)
@@ -87,8 +87,8 @@ public static class PdfDrawing
             // The same edge is often painted twice (fill then stroke); keep one, direction-free.
             var k1 = (R(pa.X), R(pa.Y)); var k2 = (R(q.X), R(q.Y));
             var key = k1.CompareTo(k2) <= 0 ? (k1.Item1, k1.Item2, k2.Item1, k2.Item2) : (k2.Item1, k2.Item2, k1.Item1, k1.Item2);
-            if (!seen.Add(key)) return;
             if (segments.Count >= maxSegments) { truncated = true; return; }
+            if (!seen.Add(key)) return;
             segments.Add(new(pa, q, width));
         }
         foreach (var p in page.Paths)
@@ -99,6 +99,7 @@ public static class PdfDrawing
                 PdfPoint? start = null, current = null;
                 foreach (var cmd in sub.Commands)
                 {
+                    ct.ThrowIfCancellationRequested();
                     switch (cmd)
                     {
                         case PdfSubpath.Move m: start = current = m.Location; break;
@@ -109,8 +110,9 @@ public static class PdfDrawing
                 }
             }
         }
-        var labels = page.GetWords().Where(w => !string.IsNullOrWhiteSpace(w.Text))
+        var labels = page.GetWords().Where(w => !string.IsNullOrWhiteSpace(w.Text)).Take(20001)
             .Select(w => new PdfLabel(w.Text.Trim(), new Pt(w.BoundingBox.Centroid.X, w.BoundingBox.Centroid.Y), w.BoundingBox.Height)).ToList();
+        if (labels.Count > 20000) { labels.RemoveAt(20000); truncated = true; }
         return new(pageNumber, pdf.NumberOfPages, page.Width, page.Height, (int)page.Rotation.Value, segments, labels, curves, truncated);
     }
 
