@@ -10,13 +10,15 @@ public sealed class AuditDrawings : IRevitTool
 {
     public string Name => "audit_drawings";
     public bool RequiresTransaction => false;
-    public string Description => "Audit native sheet layout, viewport and schedule extents, viewport labels, title block, empty sheets and overlapping tags. Findings include IDs. Review intentional overlaps before moving anything. Repeat after correction. Pages of sheets and findings, 0.5 mm paper tolerance.";
+    public string Description => "Audit native sheet layout, viewport and schedule extents, viewport labels, title block, empty sheets and overlapping tags. Findings include IDs. Also checks missing sheet fields, text collisions, orphan tags and dimension overrides. Use fix_drawing for reviewed layout/tag conflicts. Repeat after correction. Pages of sheets and findings, 0.5 mm paper tolerance.";
     public InputSchema InputSchema => NativeToolUtil.Schema(new()
     {
         ["sheet_ids"] = NativeToolUtil.Array("integer", "Optional explicit sheet IDs"),
         ["offset"] = NativeToolUtil.Field("integer", "Sheet offset"),
         ["limit"] = NativeToolUtil.Field("integer", "Sheets per call 1..50, default 10"),
         ["finding_offset"] = NativeToolUtil.Field("integer", "Finding offset within this sheet batch"),
+        ["required_fields"]=NativeToolUtil.Array("string","Required text fields on sheet or title block. Localized names."),
+        ["expected_scale"]=NativeToolUtil.Field("integer","Optional required scale for plans and sections"),
         ["tags"] = NativeToolUtil.Field("boolean", "Check tag extents in placed views (default true)")
     });
     public string Execute(IReadOnlyDictionary<string, JsonElement> input, UIApplication app)
@@ -45,6 +47,14 @@ public sealed class AuditDrawings : IRevitTool
             try
             {
                 var blocks = new FilteredElementCollector(doc).OwnedByView(sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().ToList();
+                if(input.TryGetValue("required_fields",out var fields))
+                foreach(var field in fields.EnumerateArray())
+                {
+                    var name=field.GetString()!;
+                    var values=blocks.Prepend(sh).SelectMany(x=>x.GetParameters(name));
+                    if(!values.Any(p=>p.HasValue&&!string.IsNullOrWhiteSpace(p.AsString()??p.AsValueString())))
+                        Flag("missing_field:"+name,sh.Id.Value);
+                }
                 var box = blocks.Count == 1 ? blocks[0].get_BoundingBox(sh) : null;
                 var paper = box == null ? default : new PaperBox(box.Min.X, box.Min.Y, box.Max.X, box.Max.Y);
                 if (!paper.Valid) Flag("check_titleblock_or_bounds", sh.Id.Value, null, true);
@@ -65,7 +75,29 @@ public sealed class AuditDrawings : IRevitTool
                     Check(id.Value, new(outline.MinimumPoint.X, outline.MinimumPoint.Y, outline.MaximumPoint.X, outline.MaximumPoint.Y));
                     using var label = vp.GetLabelOutline();
                     if (label != null && !label.IsEmpty) Check(id.Value, new(label.MinimumPoint.X, label.MinimumPoint.Y, label.MaximumPoint.X, label.MaximumPoint.Y));
-                    if (tags && doc.GetElement(vp.ViewId) is View view)
+                    if(doc.GetElement(vp.ViewId) is not View view){Flag("missing_view",id.Value,null,true);continue;}
+                    if(view is ViewPlan or ViewSection && ToolInput.OptionalInt(input,"expected_scale") is int scale && view.Scale!=scale)
+                        Flag("scale_mismatch",view.Id.Value);
+                    if(tags && view is ViewPlan or ViewSection or ViewDrafting)
+                    {
+                        try
+                        {
+                            var text=new List<TagLayout.Box>();
+                            foreach(var e in new FilteredElementCollector(doc,view.Id).WhereElementIsNotElementType())
+                            {
+                                if(e is IndependentTag tag && tag.IsOrphaned)Flag("orphan_tag",e.Id.Value);
+                                if(e is Dimension dim && (dim.NumberOfSegments==0?!string.IsNullOrWhiteSpace(dim.ValueOverride):
+                                    dim.Segments.Cast<DimensionSegment>().Any(d=>!string.IsNullOrWhiteSpace(d.ValueOverride))))
+                                    Flag("review_dimension_override",e.Id.Value);
+                                if(e is TextNote note && view is ViewPlan && note.get_BoundingBox(view) is {} rect)
+                                    text.Add(new(e.Id,rect.Min.X,rect.Min.Y,rect.Max.X,rect.Max.Y));
+                            }
+                            if(text.Count>1500)Flag("text_check_limit",view.Id.Value,null,true);
+                            else foreach(var pair in TagLayout.Pairs(text,0))Flag("possible_text_overlap",pair.A.Id.Value,pair.B.Id.Value);
+                        }
+                        catch(Exception ex) when(ex is not OperationCanceledException){Flag("annotation_check_unavailable",view.Id.Value,null,true);}
+                    }
+                    if (tags)
                     {
                         try
                         {

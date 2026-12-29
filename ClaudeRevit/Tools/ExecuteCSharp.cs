@@ -154,9 +154,9 @@ public class ExecuteCSharp : IRevitTool
                     .Select(d =>
                     {
                         var line = d.Location.GetLineSpan().StartLinePosition.Line - preludeLines + 1;
-                        return $"line {line}: {d.GetMessage()}";
+                        return $"line {line}: {d.Id} {d.GetMessage()}";
                     });
-                throw new InvalidOperationException("Compilation error:\n" + string.Join("\n", errors));
+                throw new InvalidOperationException(Services.AssistantDiagnostics.Explain("Compilation error:\n" + string.Join("\n", errors)));
             }
 
             assemblyBytes = ms.ToArray();
@@ -196,7 +196,7 @@ public class ExecuteCSharp : IRevitTool
                 var inner = tie.InnerException ?? tie;
                 if(inner is System.OperationCanceledException) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(inner).Throw();
                 throw new InvalidOperationException(
-                    $"The snippet threw {inner.GetType().Name}: {inner.Message}");
+                    Services.AssistantDiagnostics.Explain($"The snippet threw {inner.GetType().Name}: {inner.Message}"));
             }
 
             // Serialized to a string here, before the load context is unloaded, so no live

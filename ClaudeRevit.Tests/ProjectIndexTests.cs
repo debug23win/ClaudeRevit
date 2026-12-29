@@ -34,6 +34,27 @@ public sealed class ProjectIndexTests : IDisposable
         Assert.Equal(1,changed.RootElement.GetProperty("rows").GetArrayLength());
     }
     [Fact]
+    public void LazyFactsRejectFailedRefreshAndScopeChanges()
+    {
+        using var db=Open();
+        static IEnumerable<(long,string,string)> Broken()
+        {
+            yield return (1,"new","{}");
+            throw new IOException();
+        }
+        string Read(string stamp,IEnumerable<(long,string,string)> rows)=>db.Facts("types",stamp,rows,null,"",0,10,default);
+        Assert.Contains("old",Read("1:host",[(1,"old","{}")]));
+        Assert.Throws<IOException>(()=>Read("2:host",Broken()));
+        Assert.Contains("old",Read("1:host",Broken()));
+        Assert.DoesNotContain("old",Read("1:link",[(2,"new","{}")]));
+        Assert.DoesNotContain("new",Read("1:host",[]));
+        db.Sync([Row(1)],null,1,default);
+        db.Sync([Row(2)],[1,2],2,default);
+        Assert.Contains("\"invalidated\":1",db.Read(new("history"),2,default));
+        Assert.Contains("\"current\":false",db.Health(3,1,false));
+        Assert.Contains("\"cache_setting\":-2048",db.Health(2,0,false));
+    }
+    [Fact]
     public void SnapshotRemainsHistoricalAndDeltaIsAtomic()
     {
         using var db=Open();

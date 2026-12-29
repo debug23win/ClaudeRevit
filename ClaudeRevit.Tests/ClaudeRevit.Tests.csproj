@@ -118,6 +118,7 @@
 
   <ItemGroup>
     <Compile Include="../ClaudeRevit/Services/AnalysisPlan.cs" Link="src/AnalysisPlan.cs" />
+    <Compile Include="../ClaudeRevit/Services/AssistantDiagnostics.cs" Link="src/AssistantDiagnostics.cs" />
     <Compile Include="../ClaudeRevit/Services/SheetChecks.cs" Link="src/SheetChecks.cs" />
     <Compile Include="../ClaudeRevit/Services/ProjectIndex.cs" Link="src/ProjectIndex.cs" />
   </ItemGroup>

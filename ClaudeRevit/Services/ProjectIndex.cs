@@ -36,6 +36,7 @@ internal sealed class ProjectIndex : IDisposable
                 CREATE TABLE IF NOT EXISTS rows_data(
                  src TEXT,id INTEGER,uid TEXT,category TEXT,name TEXT,type_id INTEGER,level_id INTEGER,
                  mark TEXT,length_m REAL,area_m2 REAL,volume_m3 REAL,PRIMARY KEY(src,id)) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS refresh_log(revision INTEGER PRIMARY KEY, utc TEXT, full_scan INTEGER, upserts INTEGER, invalidated INTEGER);
                 CREATE TABLE IF NOT EXISTS versions(src TEXT PRIMARY KEY,rev INTEGER);
                 """);
             setup.ExecuteNonQuery();
@@ -59,12 +60,13 @@ internal sealed class ProjectIndex : IDisposable
     internal void Sync(IEnumerable<IndexRow> rows, IEnumerable<long>? dirty, long revision, CancellationToken ct)
     {
         using var tx = db.BeginTransaction();
+        int invalidated=0,upserts=0;
         using var remove = Sql("DELETE FROM rows_data WHERE src='live'" + (dirty == null ? "" : " AND id=$id"), tx);
-        if (dirty == null) remove.ExecuteNonQuery();
+        if (dirty == null) invalidated=remove.ExecuteNonQuery();
         else
         {
             var id = remove.Parameters.Add("$id", SqliteType.Integer);
-            foreach (var key in dirty) { ct.ThrowIfCancellationRequested(); id.Value = key; remove.ExecuteNonQuery(); }
+            foreach (var key in dirty) { ct.ThrowIfCancellationRequested(); id.Value = key; invalidated+=remove.ExecuteNonQuery(); }
         }
         using var insert = Sql("INSERT INTO rows_data VALUES('live',$id,$uid,$cat,$name,$type,$level,$mark,$len,$area,$vol)", tx);
         foreach (var field in new[] { "id", "uid", "cat", "name", "type", "level", "mark", "len", "area", "vol" })
@@ -78,8 +80,12 @@ internal sealed class ProjectIndex : IDisposable
             p[4].Value = r.TypeId; p[5].Value = r.LevelId; p[6].Value = r.Mark;
             p[7].Value = (object?)r.Length ?? DBNull.Value; p[8].Value = (object?)r.Area ?? DBNull.Value;
             p[9].Value = (object?)r.Volume ?? DBNull.Value;
-            insert.ExecuteNonQuery();
+            upserts+=insert.ExecuteNonQuery();
         }
+        using var log=Sql("INSERT OR REPLACE INTO refresh_log VALUES($r,datetime('now'),$full,$up,$old);DELETE FROM refresh_log WHERE revision NOT IN (SELECT revision FROM refresh_log ORDER BY revision DESC LIMIT 32)",tx);
+        log.Parameters.AddWithValue("$r",revision);log.Parameters.AddWithValue("$full",dirty==null?1:0);
+        log.Parameters.AddWithValue("$up",upserts);log.Parameters.AddWithValue("$old",invalidated);
+        log.ExecuteNonQuery();
         using var version = Sql("INSERT OR REPLACE INTO versions VALUES('live',$r)", tx);
         version.Parameters.AddWithValue("$r", revision);
         version.ExecuteNonQuery();
@@ -128,6 +134,7 @@ internal sealed class ProjectIndex : IDisposable
                     cmd.ExecuteNonQuery(); tx.Commit();
                     return JsonSerializer.Serialize(new { dropped = q.Source });
                 }
+            case "history": sql="SELECT * FROM refresh_log ORDER BY revision DESC"; break;
             case "list": sql = "SELECT src,rev FROM versions ORDER BY rev,src"; break;
             case "query": case "export": sql = source + " ORDER BY id"; break;
             case "aggregate":
@@ -194,5 +201,75 @@ internal sealed class ProjectIndex : IDisposable
             stale = rev != current || otherRev.HasValue && otherRev != current,
             next_offset = more ? (int?)(offset + limit) : null
         });
+    }
+    // Each lazy dataset keeps only its most recent scope. Readers never publish a
+    // partial rebuild. Iterator exceptions and cancellation roll back both rows and stamp.
+    internal string Facts(string kind,string stamp,IEnumerable<(long Id,string Key,string Data)> source,
+        long? element,string search,int offset,int limit,CancellationToken ct)
+    {
+        using var cmd=Sql("""
+            CREATE TABLE IF NOT EXISTS fact_version(kind TEXT PRIMARY KEY, stamp TEXT);
+            CREATE TABLE IF NOT EXISTS facts(kind TEXT, id INTEGER, seq INTEGER, k TEXT, data TEXT,
+                PRIMARY KEY(kind,id,seq)) WITHOUT ROWID;
+            """);
+        cmd.ExecuteNonQuery();
+        cmd.Parameters.AddWithValue("$k",kind);
+        cmd.CommandText="SELECT stamp FROM fact_version WHERE kind=$k";
+        bool rebuilt=cmd.ExecuteScalar() as string!=stamp;
+        if(rebuilt)
+        {
+            using var tx=db.BeginTransaction();
+            cmd.Transaction=tx;
+            cmd.CommandText="DELETE FROM facts WHERE kind=$k";
+            cmd.ExecuteNonQuery();
+            using var insert=Sql("INSERT INTO facts VALUES($k,$id,$n,$key,$data)",tx);
+            insert.Parameters.AddWithValue("$k",kind);
+            var id=insert.Parameters.Add("$id",SqliteType.Integer);
+            var seq=insert.Parameters.Add("$n",SqliteType.Integer);
+            var key=insert.Parameters.Add("$key",SqliteType.Text);
+            var data=insert.Parameters.Add("$data",SqliteType.Text);
+            insert.Prepare();
+            long n=0;
+            foreach(var row in source)
+            {
+                ct.ThrowIfCancellationRequested();
+                id.Value=row.Id;seq.Value=n++;key.Value=row.Key;data.Value=row.Data;
+                insert.ExecuteNonQuery();
+            }
+            cmd.CommandText="INSERT OR REPLACE INTO fact_version VALUES($k,$s)";
+            cmd.Parameters.AddWithValue("$s",stamp);
+            cmd.ExecuteNonQuery();
+            ct.ThrowIfCancellationRequested();
+            tx.Commit();
+            cmd.Transaction=null;
+        }
+        offset=Math.Clamp(offset,0,int.MaxValue-201);limit=Math.Clamp(limit,1,200);
+        cmd.CommandText="SELECT id,k,data FROM facts WHERE kind=$k";
+        if(element is long target){cmd.CommandText+=" AND id=$target";cmd.Parameters.AddWithValue("$target",target);}
+        if(search.Length>0){cmd.CommandText+=" AND instr(k,$query)>0";cmd.Parameters.AddWithValue("$query",search);}
+        cmd.CommandText+=$" ORDER BY id,seq LIMIT {limit+1} OFFSET {offset}";
+        using var reader=cmd.ExecuteReader();
+        var rows=new List<object>();
+        bool more=false;
+        int bytes=0;
+        while(reader.Read())
+        {
+            ct.ThrowIfCancellationRequested();
+            if(rows.Count>=limit || bytes>=24000){more=true;break;}
+            var data=reader.GetString(2);
+            bytes+=data.Length+reader.GetString(1).Length;
+            rows.Add(new { id=reader.GetInt64(0),key=reader.GetString(1),data=JsonSerializer.Deserialize<JsonElement>(data)});
+        }
+        return JsonSerializer.Serialize(new { dataset=kind,stamp,rebuilt,rows,next_offset=more?(int?)(offset+rows.Count):null });
+    }
+    internal string Health(long revision,int dirty,bool rebuild)
+    {
+        using var cmd=Sql("PRAGMA cache_size");
+        long cache=(long)cmd.ExecuteScalar()!;
+        long live=Revision("live");
+        using var process=System.Diagnostics.Process.GetCurrentProcess();
+        return JsonSerializer.Serialize(new {revision,indexed_revision=live,dirty_ids=dirty,full_refresh_required=rebuild,
+            current=!rebuild && dirty==0 && revision==live,cache_setting=cache,database_bytes=new FileInfo(db.DataSource).Length,
+            managed_bytes=GC.GetTotalMemory(false),process_private_bytes=process.PrivateMemorySize64});
     }
 }

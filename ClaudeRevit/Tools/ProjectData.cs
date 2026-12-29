@@ -8,14 +8,17 @@ using ClaudeRevit.Services;
 
 namespace ClaudeRevit.Tools;
 
-public sealed class ProjectData : IRevitTool
+public sealed partial class ProjectData : IRevitTool
 {
     public string Name => "project_data";
-    public string Description => "Disk SQLite analytics of active document categorized instances (no links or types). Automatically synchronize live before reading. Fields id,uid,category,name,type_id,level_id,mark,length_m,area_m2,volume_m3. Save a selection to reuse via source without rescanning. Compare source to other by id+uid. Historical results are not current evidence. Use native tools to verify IDs before edits.";
+    public string Description => "Disk SQLite analytics of active document categorized instances. Use facts for links, types and extended data. Automatically synchronize live before reading. Fields id,uid,category,name,type_id,level_id,mark,length_m,area_m2,volume_m3. Save a selection to reuse via source without rescanning. Compare source to other by id+uid. Historical results are not current evidence. Use native tools to verify IDs before edits.";
     public bool RequiresTransaction => false;
     public InputSchema InputSchema => NativeToolUtil.Schema(new()
     {
-        ["action"] = NativeToolUtil.Field("string", "query (default), aggregate, save, list, compare, join, export (CSV), drop (saved selection), rebuild"),
+        ["dataset"]=NativeToolUtil.Field("string","facts: parameters, types, geometry, relations, drawings, warnings, links. Search filters keys; category restricts the indexed scope for element datasets."),
+        ["link_id"]=NativeToolUtil.Field("integer","Optional loaded Revit link instance. Coordinates returned in host frame."),
+        ["element_id"]=NativeToolUtil.Field("integer","Optional ID filter for facts"),
+        ["action"] = NativeToolUtil.Field("string", "query (default), facts, health, history (last 32 syncs), aggregate, save, list, compare, join, export (CSV), drop (saved selection), rebuild"),
         ["source"] = NativeToolUtil.Field("string", "live or result_id from save"),
         ["other"] = NativeToolUtil.Field("string", "Second selection or live for compare/join"),
         ["category"] = NativeToolUtil.Field("string", "Exact localized category"),
@@ -107,7 +110,13 @@ public sealed class ProjectData : IRevitTool
         var q = new IndexQuery(action == "rebuild" ? "list" : action, Text("source", "live"), Text("other"), Text("category"), Text("search"), Text("group"),
             Text("measure", "volume_m3"), checked((int)(Id("offset") ?? 0)), checked((int)(Id("limit") ?? 100)), Id("level_id"), Id("type_id"));
         using var db = new ProjectIndex(Path.Combine(Root, key + ".db"));
-        if (action == "rebuild" || db.Revision("live") < 0) state.Reset();
+        if(action=="health")return db.Health(state.Revision,state.Dirty.Count,state.Full);
+        if(action=="facts")
+            return ReadFacts(doc,db,state.Revision,Text("dataset"),q,Id("link_id"),Id("element_id"));
+        if(input.ContainsKey("link_id")||input.ContainsKey("dataset")||input.ContainsKey("element_id"))
+            throw new ToolInputException("Use action=facts for dataset, element_id or link_id.");
+        if (action == "rebuild") {state.Revision++; state.Reset();}
+        if (db.Revision("live") < 0) state.Reset();
         if (q.Source == "live" || q.Other == "live" || action == "rebuild")
         {
             if (!state.Full && state.Dirty.Count == 0 && db.Revision("live") != state.Revision) state.Reset();

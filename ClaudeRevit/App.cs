@@ -236,6 +236,11 @@ public class App : IExternalApplication
             ToolRegistry.Instance.Register(new GenerateDiagnosticReport());
             ToolRegistry.Instance.Register(new GetFullResult());
             ToolRegistry.Instance.Register(new ProjectData());
+            ToolRegistry.Instance.Register(new RevitApiLookup());
+            ToolRegistry.Instance.Register(new InspectModelFile());
+            ToolRegistry.Instance.Register(new FamilyTables());
+            ToolRegistry.Instance.Register(new KnowledgeHealth());
+            ToolRegistry.Instance.Register(new FixDrawing());
             ToolRegistry.Instance.Register(new AnalysisJobs());
             DocumentSessions.Closed += AnalysisJobs.Close;
             ToolRegistry.Instance.Register(new ReviewPdf());
