@@ -104,6 +104,12 @@ internal static class Program
                 }
                 Environment.SetEnvironmentVariable("PATH", saved["PATH"]);
             }
+            string? checkpoint = null;
+            var session = await CodexBackend.RunAsync("test", root, "http://localhost/mcp", "fixture", null,
+                _ => { }, _ => { }, ct, model: "gpt-6.3-astra", effort: "persistent", executable: exe,
+                onSession: id => checkpoint = id);
+            Check(session.Completed && checkpoint == "fixture-thread", "Session checkpoint was not captured");
+            Check(!CodexBackend.Arguments("http://localhost/mcp", checkpoint).Any(a => a.Contains("model_auto_compact_token_limit")), "Dynamic compaction was overridden");
             var codexArgs=CodexBackend.Arguments("http://localhost/mcp","test-session");
             Check(codexArgs.Contains("agents.enabled=true") && codexArgs.Contains("agents.max_concurrent_threads_per_session=3"),"Codex modeller has no bounded subagents");
             Environment.SetEnvironmentVariable("CLAUDEREVIT_TEST_AUTH", "api");
@@ -160,7 +166,8 @@ internal static class Program
         var index = Array.IndexOf(args, "--model"); var model = index < 0 ? "default" : args[index + 1];
         var raw = JsonSerializer.Serialize(new { model, args, prompt, pass = true, score = 100, reason = "test" });
         if (args[0] == "exec")
-        { Console.WriteLine(JsonSerializer.Serialize(new { type = "item.completed", item = new { type = "agent_message", text = raw } })); Console.WriteLine("{\"type\":\"turn.completed\"}"); }
+        { Console.WriteLine(JsonSerializer.Serialize(new { type = "thread.started", thread_id = "fixture-thread" }));
+          Console.WriteLine(JsonSerializer.Serialize(new { type = "item.completed", item = new { type = "agent_message", text = raw } })); Console.WriteLine("{\"type\":\"turn.completed\"}"); }
         else Console.WriteLine(JsonSerializer.Serialize(new { type = "result", result = raw, is_error = Environment.GetEnvironmentVariable("CLAUDEREVIT_TEST_MODE") == "error", subtype = "success", num_turns = 1 }));
         return 0;
     }

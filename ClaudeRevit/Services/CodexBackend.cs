@@ -104,7 +104,7 @@ public static class CodexBackend
         var args = new List<string> { "exec", "--json", "--ignore-user-config", "--skip-git-repo-check",
             "--sandbox", "read-only", "-c", "features.shell_tool=false", "-c", "features.multi_agent=true",
             "-c", "agents.enabled=true", "-c", "agents.max_concurrent_threads_per_session=3",
-            "-c", "web_search=\"disabled\"", "-c", "model_auto_compact_token_limit=48000",
+            "-c", "web_search=\"disabled\"",
             "-c", "tool_output_token_limit=4000", "-c",
             "mcp_servers.clauderevit={url=" + JsonSerializer.Serialize(url) +
             ",bearer_token_env_var=\"CLAUDEREVIT_MCP_TOKEN\",required=true,tool_timeout_sec=" + CodexToolTimeoutSec + ",default_tools_approval_mode=\"approve\"}" };
@@ -173,14 +173,17 @@ public static class CodexBackend
 
     public static async Task<Result> RunAsync(string prompt, string workDir, string url, string token,
         string? sessionId, Action<string> onText, Action<string> onTool, CancellationToken ct,
-        string? imagePath = null, string? model = null, string? effort = null, string? executable = null)
+        string? imagePath = null, string? model = null, string? effort = null, string? executable = null, Action<string>? onSession = null,
+        Action<string>? progress = null)
     {
         var exe = ResolveExecutable(executable) ?? throw new InvalidOperationException(
             "Install the Codex desktop app and sign in with ChatGPT to use the OpenAI subscription.");
         Directory.CreateDirectory(workDir);
+        progress?.Invoke("Codex · checking subscription…");
         // Verify subscription auth without reading/copying credentials or logging the user out.
         await EnsureSignedInAsync(exe, workDir, ct, "Sign in to Codex with ChatGPT first. This subscription mode does not use an OpenAI API key.");
         var startedUtc = DateTime.UtcNow;
+        progress?.Invoke("Codex · starting CLI and MCP…");
         using var process = Start(exe, Arguments(url, sessionId, imagePath, model, effort), workDir, token);
         using var cancel = ct.Register(() => { try { process.Kill(true); } catch { } });
         var errors = process.StandardError.ReadToEndAsync(ct); // drain concurrently to avoid pipe deadlock
@@ -190,7 +193,15 @@ public static class CodexBackend
             await process.StandardInput.WriteAsync(prompt.AsMemory(), ct);
             process.StandardInput.Close();
             while (await process.StandardOutput.ReadLineAsync(ct) is { } line)
+            {
+                var previous = result.SessionId;
                 ParseLine(line, result, onText, onTool);
+                if (result.SessionId is { Length: > 0 } idNow && idNow != previous)
+                {
+                    onSession?.Invoke(idNow);
+                    progress?.Invoke("Codex · waiting for first action…");
+                }
+            }
             await process.WaitForExitAsync(ct);
             var error = await errors;
             if (process.ExitCode != 0 || !result.Completed)

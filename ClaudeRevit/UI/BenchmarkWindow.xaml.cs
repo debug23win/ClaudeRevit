@@ -20,6 +20,7 @@ public partial class BenchmarkWindow : Window
     // re-renders the elapsed seconds twice a second. That ticking clock is the liveness signal — if
     // it keeps advancing the UI thread is alive; if it freezes, Revit is stuck on a heavy op.
     private readonly DispatcherTimer _tick;
+    private readonly Stopwatch _total = new();
     private readonly Stopwatch _phase = new();
     private string _status = "idle";
 
@@ -50,7 +51,7 @@ public partial class BenchmarkWindow : Window
     private async void Backend_Changed(object sender, SelectionChangedEventArgs e)
     { if (_ready && _cts == null) await RefreshModelsAsync(); }
     private async void Refresh_Click(object sender, RoutedEventArgs e)
-    { if (_cts == null) await RefreshModelsAsync(); }
+    { if (_cts == null) await RefreshModelsAsync(true); }
     private void Model_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready) return;
@@ -61,7 +62,7 @@ public partial class BenchmarkWindow : Window
         effort.SelectedItem = option?.DefaultEffort;
         effort.IsEnabled = _cts == null && (option?.Efforts.Count ?? 0) > 0;
     }
-    private async Task RefreshModelsAsync()
+    private async Task RefreshModelsAsync(bool force = false)
     {
         if (_cts != null) return;
         var version = ++_loading;
@@ -71,11 +72,11 @@ public partial class BenchmarkWindow : Window
         {
             System.Collections.Generic.IReadOnlyList<CodexModel> codex = System.Array.Empty<CodexModel>();
             if (Backend(BackendBox) == "codex" || Backend(JudgeBackendBox) == "codex")
-                codex = await CodexModelCatalog.ReadAsync(SettingsStore.CodexExe, McpServer.ClientWorkDir(), _lifetime.Token, forceRefresh: true);
+                codex = await CodexModelCatalog.ReadAsync(SettingsStore.CodexExe, McpServer.ClientWorkDir(), _lifetime.Token, forceRefresh: force);
             // Claude models from the Models API (or the built-in current list without a key).
             System.Collections.Generic.IReadOnlyList<ClaudeModelInfo> claude = ClaudeModels.Current;
             string? claudeError = null;
-            if (Backend(BackendBox) != "codex" || Backend(JudgeBackendBox) != "codex")
+            if (Backend(BackendBox) == "api" || Backend(JudgeBackendBox) == "api")
             {
                 try { claude = await ClaudeModelCatalog.ReadAsync(_lifetime.Token); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { claudeError = "Claude models (showing current ones): " + ex.Message; }
@@ -83,7 +84,13 @@ public partial class BenchmarkWindow : Window
             if (version != _loading || _lifetime.IsCancellationRequested) return;
             void Fill(ComboBox backend, ComboBox box)
             {
-                var old = (box.SelectedItem as ModelOption)?.Id;
+                var oldOption = box.SelectedItem as ModelOption;
+                var old = oldOption?.Id;
+                var typed = box.Text.Trim();
+                var sameProvider = box.Tag as string == Backend(backend);
+                var effort = box == ModelBox ? EffortBox : JudgeEffortBox;
+                var oldEffort = effort.SelectedItem as string;
+                box.Tag = Backend(backend);
                 var options = Backend(backend) switch
                 {
                     "codex" => codex.Select(m => new ModelOption(m.Id, m.Name, m.Efforts, m.DefaultEffort)).ToList(),
@@ -94,8 +101,22 @@ public partial class BenchmarkWindow : Window
                         .Append(new ModelOption("alt", "alt", System.Array.Empty<string>(), "")).ToList()
                 };
                 box.ItemsSource = options;
-                box.SelectedItem = options.FirstOrDefault(m => m.Id == old) ??
+                box.SelectedItem = options.FirstOrDefault(m => sameProvider && m.Id == old) ??
                     options.FirstOrDefault(m => codex.Any(c => c.IsDefault && c.Id == m.Id)) ?? options.FirstOrDefault();
+                if (sameProvider && typed.Length != 0 && typed != oldOption?.Label)
+                {
+                    box.SelectedItem = null;
+                    box.Text = typed;
+                }
+                else if (sameProvider && old != null && (box.SelectedItem as ModelOption)?.Id == old &&
+                    oldEffort != null && effort.Items.Contains(oldEffort))
+                    effort.SelectedItem = oldEffort;
+                else if (sameProvider && old != null && old.Length > 0 && !options.Any(m => m.Id == old))
+                {
+                    // Never silently substitute a different model in a comparison.
+                    box.SelectedItem = null;
+                    box.Text = old;
+                }
             }
             Fill(BackendBox, ModelBox); Fill(JudgeBackendBox, JudgeBox);
             // ModelStatusText gates Codex runs, so a Claude catalog problem goes to the summary.
@@ -110,12 +131,18 @@ public partial class BenchmarkWindow : Window
     private void SetStatus(string s)
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(() => SetStatus(s))); return; }
+        if (s == _status) return;
         _status = s;
         _phase.Restart();
         RenderStatus();
     }
 
-    private void RenderStatus() => NowText.Text = $"{_status}  ·  {_phase.Elapsed.TotalSeconds:0}s";
+    private void RenderStatus()
+    {
+        var quiet = _phase.Elapsed.TotalSeconds;
+        NowText.Text = $"{_status}  ·  {quiet:0}s  ·  total {_total.Elapsed.TotalSeconds:0}s" +
+            (quiet >= 30 ? "  ·  waiting for next event" : "");
+    }
 
     // Select the same task suite and seed document for comparable runs.
     private System.Collections.Generic.IReadOnlyList<BenchmarkTask> SelectedTasks()
@@ -158,6 +185,7 @@ public partial class BenchmarkWindow : Window
         BackendBox.IsEnabled = JudgeBackendBox.IsEnabled = ModelBox.IsEnabled = JudgeBox.IsEnabled = EffortBox.IsEnabled = JudgeEffortBox.IsEnabled = false;
         CancelButton.IsEnabled = true;
         NowPanel.Visibility = Visibility.Visible;
+        _total.Restart();
         SetStatus("starting…");
         _tick.Start();
         _cts = new CancellationTokenSource();
@@ -207,7 +235,7 @@ public partial class BenchmarkWindow : Window
                 SummaryText.Text += " · Log: " + logPath;
                 SummaryText.ToolTip = (SummaryText.ToolTip?.ToString() ?? "") + "\nDetailed JSONL log: " + logPath;
             }
-            _tick.Stop();
+            _tick.Stop(); _total.Stop();
             NowPanel.Visibility = Visibility.Collapsed;
             _cts?.Dispose();
             _cts = null;

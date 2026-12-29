@@ -353,6 +353,24 @@ public class ChatService
     private static string? ReadSession(string path)
     { try { return File.Exists(path) ? File.ReadAllText(path).Trim() : null; } catch { return null; } }
 
+    // A checkpoint indicates uncertainty, never permission to replay an edit.
+    // Keep the opaque thread identifier only, scoped to this drawing's workspace.
+    public bool HasInterruptedCodexTurn => !_ephemeral && _workspace != null &&
+        !string.IsNullOrEmpty(_codexSessionId) && ReadSession(CodexSessionFile + ".pending") == _codexSessionId;
+
+    private void CheckpointCodex(bool pending)
+    {
+        if (_ephemeral || _workspace == null) return;
+        try
+        {
+            var path = CodexSessionFile + ".pending";
+            if (pending && !string.IsNullOrEmpty(_codexSessionId))
+                ConversationWorkspace.AtomicWrite(path, _codexSessionId);
+            else File.Delete(path);
+        }
+        catch (Exception ex) { Log.Error("Codex checkpoint failed", ex); }
+    }
+
     private void PersistCodexSession()
     {
         if (_ephemeral) return;
@@ -360,6 +378,7 @@ public class ChatService
         {
             if (string.IsNullOrEmpty(_codexSessionId))
             {
+                CheckpointCodex(false);
                 if (File.Exists(CodexSessionFile)) File.Delete(CodexSessionFile);
             }
             else
@@ -550,15 +569,12 @@ public class ChatService
         Timings.ContextSeconds = contextWatch.Elapsed.TotalSeconds;
 
         ChatMessage? bubble = null;
-        void Append(string piece)
-        {
-            if (string.IsNullOrEmpty(piece)) return;
-            ui.InvokeAsync(() =>
+        Task Render(string piece) => ui.InvokeAsync(() =>
             {
                 if (bubble == null) { bubble = new ChatMessage { Role = "assistant", AssistantName = _assistantName, Text = "" }; conversation.Add(bubble); }
                 bubble.Text += piece;
-            });
-        }
+            }).Task;
+        var streamBuffer = new DeltaBuffer(Render);
 
         var toolCount = 0;
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -566,6 +582,8 @@ public class ChatService
         CodexBackend.Result res;
         var channel = McpTurnChannel.Open(ct, documentKey, compactTools: true);
         channel.AttachmentScope = _attachmentScope;
+        channel.Benchmark = _ephemeral;
+        channel.RulesInSystemPrompt = string.IsNullOrEmpty(_codexSessionId);
         channel.TakeUserUpdate = () => _updates.Take()?.Prompt;
         channel.Progress = phase => OnStatus?.Invoke(phase);
         try
@@ -577,16 +595,24 @@ public class ChatService
                 await File.WriteAllBytesAsync(imagePath, Convert.FromBase64String(imageBase64), ct);
             }
             OnStatus?.Invoke("running model · waiting for first tool/result…");
+            if (HasInterruptedCodexTurn)
+                contextedPrompt = "The previous turn was interrupted. Re-read affected Revit state; prior operations may already have committed. Do not resume automatically or repeat uncertain edits. Follow the new request.\n" + contextedPrompt;
+            // Persist thread.started immediately. A cancelled process may never return its Result.
+            if (effort == "persistent")
+                contextedPrompt = "For long tasks work in verifiable milestones. Report each checkpoint and remaining work. On resume inspect current state before writing. Never repeat uncertain changes. Respect confirmations and stop on ambiguity.\n" + contextedPrompt;
             res = await CodexBackend.RunAsync(
                 (string.IsNullOrEmpty(_codexSessionId) ? McpServer.DrivingRules + "\n\n" : "") + contextedPrompt,
                 ClientDirectory, channel.Url(McpServer.Url), SettingsStore.McpToken, _codexSessionId,
-                onText: Append,
-                onTool: _ => { toolCount++; OnRound?.Invoke(toolCount, toolCount); },
-                ct, imagePath: imagePath, model: model, effort: effort, executable: SettingsStore.CodexExe);
+                onText: streamBuffer.Add,
+                onTool: tool => { toolCount++; OnRound?.Invoke(toolCount, toolCount); OnStatus?.Invoke(tool + "…"); },
+                ct, imagePath: imagePath, model: model, effort: effort, executable: SettingsStore.CodexExe,
+                onSession: id => { _codexSessionId = id; PersistCodexSession(); CheckpointCodex(true); },
+                progress: stage => OnStatus?.Invoke(stage));
         }
         finally
         {
-            await channel.CloseAsync();
+            try { await channel.CloseAsync(); }
+            finally { await streamBuffer.DisposeAsync(); }
             Timings.ModelAndToolsSeconds = sw.Elapsed.TotalSeconds;
             Timings.ToolWaitSeconds = channel.ToolWaitSeconds;
             Timings.QueueSeconds = channel.QueueSeconds;
@@ -594,6 +620,7 @@ public class ChatService
             if (imagePath != null) { try { File.Delete(imagePath); } catch { } }
         }
 
+        if (res.Completed && string.IsNullOrEmpty(res.Error)) CheckpointCodex(false);
         _codexSessionId = res.SessionId ?? _codexSessionId;
         PersistCodexSession();
 
@@ -606,15 +633,15 @@ public class ChatService
         if (!string.IsNullOrEmpty(res.Error))
         {
             LastRunError = res.Error;
-            Append((bubble == null ? "" : "\n\n") + "⚠ " + res.Error);
+            await Render((bubble == null ? "" : "\n\n") + "⚠ " + res.Error);
             return;
         }
-        if (bubble == null && !string.IsNullOrEmpty(res.Text)) Append(res.Text);
+        if (bubble == null && !string.IsNullOrEmpty(res.Text)) await Render(res.Text);
 
         if (SettingsStore.ShowTaskDiagnostics && bubble != null)
         {
             var tok = res.InputTokens + res.OutputTokens;
-            Append($"\n\n— codex{(model != null ? " (" + model + ")" : "")} · {toolCount} tool calls" +
+            await Render($"\n\n— codex{(model != null ? " (" + model + ")" : "")} · {toolCount} tool calls" +
                    (tok > 0 ? $" · {tok:N0} tokens ({res.UsageScope})" : ""));
         }
     }
@@ -646,21 +673,19 @@ public class ChatService
         Timings.ContextSeconds = contextWatch.Elapsed.TotalSeconds;
 
         ChatMessage? bubble = null;
-        void Append(string piece)
-        {
-            if (string.IsNullOrEmpty(piece)) return;
-            ui.InvokeAsync(() =>
+        Task Render(string piece) => ui.InvokeAsync(() =>
             {
                 if (bubble == null) { bubble = new ChatMessage { Role = "assistant", AssistantName = _assistantName, Text = "" }; conversation.Add(bubble); }
                 bubble.Text += piece;
-            });
-        }
+            }).Task;
+        var streamBuffer = new DeltaBuffer(Render);
 
         var toolCount = 0;
         var runWatch = System.Diagnostics.Stopwatch.StartNew();
         var channel = McpTurnChannel.Open(ct, documentKey, compactTools: true);
         channel.RulesInSystemPrompt = true; // ClaudeCodeBackend passes McpServer.DrivingRules via --append-system-prompt
         channel.AttachmentScope = _attachmentScope;
+        channel.Benchmark = _ephemeral;
         channel.TakeUserUpdate = () => _updates.Take()?.Prompt;
         channel.Progress = phase => OnStatus?.Invoke(phase);
         var config = McpServer.WriteClientConfig(channel.Url(McpServer.Url));
@@ -669,12 +694,13 @@ public class ChatService
         try { res = await ClaudeCodeBackend.RunAsync(
             exe, contextedPrompt, workDir, config, resumeSessionId: _claudeCodeSessionId,
             allowedToolsGlob: "mcp__clauderevit__*",
-            onText: Append,
-            onTool: _ => { toolCount++; OnRound?.Invoke(toolCount, toolCount); },
+            onText: streamBuffer.Add,
+            onTool: tool => { toolCount++; OnRound?.Invoke(toolCount, toolCount); OnStatus?.Invoke(tool + "…"); },
             ct, model: modelAlias, effort: effort); }
         finally
         {
-            await channel.CloseAsync();
+            try { await channel.CloseAsync(); }
+            finally { await streamBuffer.DisposeAsync(); }
             Timings.ModelAndToolsSeconds = runWatch.Elapsed.TotalSeconds;
             Timings.ToolWaitSeconds = channel.ToolWaitSeconds;
             Timings.QueueSeconds = channel.QueueSeconds;
@@ -694,17 +720,17 @@ public class ChatService
         if (!string.IsNullOrEmpty(res.Error))
         {
             LastRunError = res.Error;
-            Append((bubble == null ? "" : "\n\n") + "⚠ " + res.Error);
+            await Render((bubble == null ? "" : "\n\n") + "⚠ " + res.Error);
             return;
         }
         // Nothing streamed (e.g. a short answer delivered only in the final result event) — show it.
         if (bubble == null && !string.IsNullOrEmpty(res.Text))
-            Append(res.Text);
+            await Render(res.Text);
 
         if (SettingsStore.ShowTaskDiagnostics && bubble != null)
         {
             var tok = res.InputTokens + res.OutputTokens;
-            Append($"\n\n— claude-code (subscription — no API charge) · {res.NumTurns} turns · " +
+            await Render($"\n\n— claude-code (subscription — no API charge) · {res.NumTurns} turns · " +
                    $"{res.DurationMs / 1000.0:0.0}s" +
                    (tok > 0 ? $" · {tok:N0} tokens" : "") +
                    (res.McpStatus != null ? $" · MCP {res.McpStatus}" : ""));
@@ -729,21 +755,20 @@ public class ChatService
         var contextedPrompt = await BuildContextedPromptAsync(prompt, documentKey, ct);
         Timings.ContextSeconds = contextWatch.Elapsed.TotalSeconds;
         ChatMessage? bubble = null;
-        void Append(string piece)
-        {
-            if (string.IsNullOrEmpty(piece)) return;
-            ui.InvokeAsync(() =>
+        Task Render(string piece) => ui.InvokeAsync(() =>
             {
                 if (bubble == null) { bubble = new ChatMessage { Role = "assistant", AssistantName = _assistantName, Text = "" }; conversation.Add(bubble); }
                 bubble.Text += piece;
-            });
-        }
+            }).Task;
+        var streamBuffer = new DeltaBuffer(Render);
 
         int toolCount = 0;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var channel = McpTurnChannel.Open(ct, documentKey, compactTools: true);
         channel.RequireOperationIds = true;
+        channel.RulesInSystemPrompt = true;
         channel.AttachmentScope = _attachmentScope;
+        channel.Benchmark = _ephemeral;
         channel.TakeUserUpdate = () => _updates.Take()?.Prompt;
         channel.Progress = phase => OnStatus?.Invoke(phase);
         var options = new SubscriptionProviderOptions(selection.Agent,
@@ -759,17 +784,17 @@ public class ChatService
             IReadOnlyList<SubscriptionImage>? images = string.IsNullOrEmpty(imageBase64) ? null
                 : new[] { new SubscriptionImage(imageMime ?? "image/png", imageBase64!) };
             result = await backend.RunAsync(McpServer.DrivingRules + "\n\n" + McpOperationReplay.Instructions +
-                "\n\n" + contextedPrompt, Append,
+                "\n\n" + contextedPrompt, streamBuffer.Add,
                 _ => { toolCount++; OnRound?.Invoke(toolCount, toolCount); }, ct, images, status => OnStatus?.Invoke(status));
             if (!result.Completed) throw new IOException(name + " did not finish the turn. The request was not repeated.");
             if (SettingsStore.ShowTaskDiagnostics)
-                Append($"\n\n— {name} (subscription) · {result.Model ?? "CLI default"} · {toolCount} tool calls · {watch.Elapsed.TotalSeconds:0.0}s");
+                streamBuffer.Add($"\n\n— {name} (subscription) · {result.Model ?? "CLI default"} · {toolCount} tool calls · {watch.Elapsed.TotalSeconds:0.0}s");
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             LastRunError = ex.Message;
-            Append("\n\n⚠ " + ex.Message);
+            streamBuffer.Add("\n\n⚠ " + ex.Message);
         }
         finally
         {
@@ -777,7 +802,8 @@ public class ChatService
             // never silently replay an uncertain modelling request or lose the conversation context.
             _subscriptionSessions[selection.Agent] = backend.SessionId;
             PersistSubscriptionSessions();
-            await channel.CloseAsync();
+            try { await channel.CloseAsync(); }
+            finally { await streamBuffer.DisposeAsync(); }
             Timings.ModelAndToolsSeconds = watch.Elapsed.TotalSeconds;
             Timings.ToolWaitSeconds = channel.ToolWaitSeconds;
             Timings.QueueSeconds = channel.QueueSeconds;
@@ -905,6 +931,23 @@ public class ChatService
                     var catalogWatch = System.Diagnostics.Stopwatch.StartNew();
                     var models = await CodexModelCatalog.ReadAsync(SettingsStore.CodexExe, ClientDirectory, ct);
                     Timings.CatalogSeconds = catalogWatch.Elapsed.TotalSeconds;
+                    if (agent.Effort == "auto")
+                    {
+                        var primary = CodexModels.Select(models, chosenModel, null);
+                        var current = models.First(m => m.Id == primary.Model);
+                        var simple = request.Attachments.Count == 0 && imageBase64 == null && CodexModels.SimpleRead(userText);
+                        agent = agent with { Effort = CodexModels.AutomaticEffort(current, simple) };
+                        if (!simple)
+                        {
+                            var helper = models.FirstOrDefault(m => m.Id.Contains("mini", StringComparison.OrdinalIgnoreCase)
+                                || m.Id.EndsWith("-luna", StringComparison.OrdinalIgnoreCase));
+                            userText = "Team mode for this turn: retain engineering decisions, all Revit calls and edits as lead. " +
+                                "For independent simple subtasks (counting, extracting labels, formatting tables), delegate read-only analysis of supplied data to a subagent when available. " +
+                                (helper == null ? "" : $"Prefer {helper.Id} for such elementary work. ") +
+                                "Do not delegate writes, confidential credentials or approval. Verify findings. Skip delegation for a single operation.\n" + userText;
+                        }
+                        OnStatus?.Invoke("Auto · " + current.Name + " · " + agent.Effort);
+                    }
                     var validated = CodexModels.Select(models, chosenModel, agent.Effort);
                     chosenModel = validated.Model;
                     agent = agent with { Effort = validated.Effort };
@@ -1398,9 +1441,10 @@ public class ChatService
 
                     resultTurn.Blocks.Add(new ChatToolResultBlock(use.Id, content, isError));
                     // Images go AFTER all of this round's tool results (collected, appended below),
-                    // only on the Anthropic path — a text-only alt model answers an image part with
-                    // a 400 — and only when small enough to ride along in every later request.
-                    if(!alt && name is "export_image" or "read_attachment" && !isError)
+                    // only for explicitly supported image-capable providers and within the inline limit.
+                    if ((!alt || ((altModelForTurn ?? SettingsStore.AltModel) == "gpt-6.3-astra" &&
+                        OpenAIResponses.UsesResponses(SettingsStore.AltBaseUrl))) &&
+                        name is ("export_image" or "read_attachment" or "inspect_revit_window") && !isError)
                     {
                         try
                         {
@@ -1684,6 +1728,15 @@ public class ChatService
 
         async Task Run(MessageCreateParams parameters)
         {
+            await using var buffer = new DeltaBuffer(text => ui.InvokeAsync(() =>
+            {
+                if (assistantBubble == null)
+                {
+                    assistantBubble = new ChatMessage { Role = "assistant", AssistantName = _assistantName, Text = "" };
+                    conversation.Add(assistantBubble);
+                }
+                assistantBubble.Text += text;
+            }).Task);
             var stream = client.Beta.Messages.CreateStreaming(parameters, ct);
             await foreach (var ev in stream.CollectAsync(aggregator).WithCancellation(ct))
             {
@@ -1691,15 +1744,7 @@ public class ChatService
                     bd.Delta.TryPickText(out var td) &&
                     !string.IsNullOrEmpty(td.Text))
                 {
-                    if (assistantBubble == null)
-                    {
-                        var bubble = new ChatMessage { Role = "assistant", AssistantName = _assistantName, Text = "" };
-                        assistantBubble = bubble;
-                        await ui.InvokeAsync(() => conversation.Add(bubble));
-                    }
-                    var append = td.Text;
-                    var existing = assistantBubble;
-                    await ui.InvokeAsync(() => existing.Text += append);
+                    buffer.Add(td.Text);
                 }
             }
         }
@@ -1869,7 +1914,7 @@ public class ChatService
         // Deltas arrive on the HTTP read thread; awaiting the dispatcher operation gives
         // backpressure — a fast local provider can't flood Revit's UI thread (same
         // discipline as the Anthropic path).
-        Task OnDelta(string piece) => ui.InvokeAsync(() =>
+        await using var buffer = new DeltaBuffer(piece => ui.InvokeAsync(() =>
         {
             if (assistantBubble == null)
             {
@@ -1877,10 +1922,11 @@ public class ChatService
                 conversation.Add(assistantBubble);
             }
             assistantBubble.Text += piece;
-        }).Task;
+        }).Task);
+        Task OnDelta(string piece) { buffer.Add(piece); return Task.CompletedTask; }
 
         return await _openAI.StreamTurnAsync(
-            systemPrompt, _history, dynamicContext, toolsJson, OnDelta, ct, modelOverride);
+            systemPrompt, _history, dynamicContext, toolsJson, OnDelta, ct, modelOverride, _ephemeral ? null : _documentKey);
     }
 
     // The alt system prompt: same body as the Anthropic one, different framing, plus the

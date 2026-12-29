@@ -50,33 +50,67 @@ public sealed class CheckClashes : IRevitTool
             bDoc = link.GetLinkDocument(); toHost = link.GetTotalTransform();
         }
         var a = Collect(doc, setA, 5000);
-        var bIds = Collect(bDoc, setB, 50000).Select(e => e.Id).ToList();
-        if (a.Count == 0 || bIds.Count == 0) throw new ToolInputException($"Set A has {a.Count} and set B {bIds.Count} elements with geometry; both must be non-empty.");
+        var b = Collect(bDoc, setB, 50000);
+        if (a.Count == 0 || b.Count == 0) throw new ToolInputException($"Set A has {a.Count} and set B {b.Count} elements with geometry; both must be non-empty.");
         var minVolume = (input.TryGetValue("min_volume_cm3", out var mv) && mv.ValueKind == JsonValueKind.Number ? mv.GetDouble() : 1) / 28316.846592;   // cm³ → ft³
         var includeJoined = ToolInput.Flag(input, "include_joined");
         var toLink = toHost.Inverse;
-        var hits = new List<Hit>(); var seen = new HashSet<(long, long)>(); var failedVolume = 0;
+        var hits = new List<Hit>(); var failedVolume = 0;
+        // In a self-check remember processed rows rather than every overlapping pair.
+        var processed = new HashSet<long>();
+        var inB = bDoc == doc ? b.Select(e => e.Id.Value).ToHashSet() : new HashSet<long>();
+        // Both index and solid cache die before the next operation. Work in link coordinates.
+        var boxes = new List<(Bounds3, int)>(b.Count);
+        var unbounded = new List<int>();
+        for (int i = 0; i < b.Count; i++)
+        {
+            ToolContext.ReportProgress(i, b.Count, "clashes · index");
+            using var bb = b[i].get_BoundingBox(null);
+            if (bb == null || !bb.Enabled || !bb.Transform.IsIdentity) { unbounded.Add(i); continue; }
+            var lo = bb.Min; var hi = bb.Max;
+            boxes.Add((new(lo.X, lo.Y, lo.Z, hi.X, hi.Y, hi.Z), i));
+        }
+        var index = new SpatialIndex(boxes);
+        var cache = new Dictionary<int, List<Solid>>();
+        int cachedSolids = 0;
+        int row = 0;
         foreach (var ea in a)
         {
-            ToolContext.ThrowIfCancelled();
-            var solids = Solids(ea).Select(s => linkName.Length > 0 ? SolidUtils.CreateTransformed(s, toLink) : s).ToList();
-            if (solids.Count == 0) continue;
-            var box = ea.get_BoundingBox(null); if (box == null) continue;
+            ToolContext.ReportProgress(row++, a.Count, "clashes · geometry");
+            using var box = ea.get_BoundingBox(null); if (box == null) continue;
             var corners = (from x in new[] { box.Min.X, box.Max.X } from y in new[] { box.Min.Y, box.Max.Y } from z in new[] { box.Min.Z, box.Max.Z }
                            select toLink.OfPoint(box.Transform.OfPoint(new XYZ(x, y, z)))).ToList();
-            var outline = new Outline(new XYZ(corners.Min(p => p.X), corners.Min(p => p.Y), corners.Min(p => p.Z)), new XYZ(corners.Max(p => p.X), corners.Max(p => p.Y), corners.Max(p => p.Z)));
-            var near = new FilteredElementCollector(bDoc, bIds).WherePasses(new BoundingBoxIntersectsFilter(outline)).ToElements();
-            foreach (var eb in near)
+            var near = index.Find(new(corners.Min(p => p.X), corners.Min(p => p.Y), corners.Min(p => p.Z),
+                corners.Max(p => p.X), corners.Max(p => p.Y), corners.Max(p => p.Z)));
+            near.AddRange(unbounded);
+            if (near.Count == 0) continue;
+            var solids = Solids(ea).Select(s => linkName.Length > 0 ? SolidUtils.CreateTransformed(s, toLink) : s).ToList();
+            if (solids.Count == 0) continue;
+            var symmetric = inB.Contains(ea.Id.Value);
+            if (symmetric) processed.Add(ea.Id.Value);
+            foreach (var candidate in near)
             {
-                if (bDoc == doc && (eb.Id == ea.Id || !seen.Add(ea.Id.Value < eb.Id.Value ? (ea.Id.Value, eb.Id.Value) : (eb.Id.Value, ea.Id.Value)))) continue;
+                ToolContext.ThrowIfCancelled();
+                var eb = b[candidate];
+                if (bDoc == doc && (eb.Id == ea.Id || (symmetric && processed.Contains(eb.Id.Value)))) continue;
                 if (!includeJoined && bDoc == doc && (JoinGeometryUtils.AreElementsJoined(doc, ea, eb) || (ea as FamilyInstance)?.Host?.Id == eb.Id || (eb as FamilyInstance)?.Host?.Id == ea.Id)) continue;
                 double volume = 0; XYZ? center = null; var intersects = false; var measured = true;
-                foreach (var sb in Solids(eb))
+                if (!cache.TryGetValue(candidate, out var other))
+                {
+                    other = Solids(eb);
+                    if (cache.Count >= 128 || cachedSolids + other.Count > 512)
+                    {
+                        cache.Clear();
+                        cachedSolids = 0;
+                    }
+                    if (other.Count <= 512) { cache.Add(candidate, other); cachedSolids += other.Count; }
+                }
+                foreach (var sb in other)
                     foreach (var sa in solids)
                     {
                         try
                         {
-                            var inter = BooleanOperationsUtils.ExecuteBooleanOperation(sa, sb, BooleanOperationsType.Intersect);
+                            using var inter = BooleanOperationsUtils.ExecuteBooleanOperation(sa, sb, BooleanOperationsType.Intersect);
                             if (inter != null && inter.Volume > 1e-9) { intersects = true; volume += inter.Volume; center ??= toHost.OfPoint(inter.ComputeCentroid()); }
                         }
                         catch (Autodesk.Revit.Exceptions.InvalidOperationException)
@@ -103,7 +137,7 @@ public sealed class CheckClashes : IRevitTool
         }
         return Services.Json.Serialize(new
         {
-            set_a = a.Count, set_b = bIds.Count, link = linkName.Length > 0 ? bDoc.Title : null, clashes = hits.Count,
+            set_a = a.Count, set_b = b.Count, link = linkName.Length > 0 ? bDoc.Title : null, clashes = hits.Count,
             by_categories = hits.GroupBy(h => (h.A.Category?.Name, h.B.Category?.Name)).Select(g => new { a = g.Key.Item1, b = g.Key.Item2, count = g.Count() }),
             items = hits.OrderByDescending(h => h.VolumeCm3 ?? double.MaxValue).Take(limit).Select(h => new
             {

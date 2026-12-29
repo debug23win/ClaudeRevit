@@ -11,6 +11,7 @@ namespace ClaudeRevit.Services;
 
 public static class CodexModelCatalog
 {
+    public static string? LastExecutable { get; private set; }
     private static readonly SemaphoreSlim CacheGate = new(1, 1);
     private static string? _cacheKey;
     private static IReadOnlyList<CodexModel>? _cached;
@@ -25,6 +26,7 @@ public static class CodexModelCatalog
         var resolved = await Task.Run(() => CodexBackend.ResolveExecutable(exe), ct);
         if (resolved == null || !CodexCli.LooksLikeCodexBinary(resolved))
             throw new IOException("Codex CLI not found. Set its path in Settings → MCP.");
+        LastExecutable = resolved;
         var codexHome = Environment.GetEnvironmentVariable("CODEX_HOME");
         if (string.IsNullOrWhiteSpace(codexHome)) codexHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
         static string Stamp(string path)

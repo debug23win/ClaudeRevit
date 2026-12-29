@@ -60,6 +60,7 @@ public static class McpServer
         "Use discover_revit_tools with an exact name or descriptive query to obtain schemas for specialised tools (families, rebar, views, sheets, schedules, export, standards). " +
         "Then call invoke_revit_tool with that name and its arguments. Discovery is paginated; refine the query or increase offset for other matches. " +
         "All enabled tools remain available this way. Prefer dedicated tools and run_batch for repeated operations. " +
+        "Use run_batch with tool=plan for mixed atomic creation using existing input IDs. " +
         "Parameter suffixes control units: _mm millimetres, _m2/_m3 square/cubic metres, _deg degrees; _ft and unsuffixed spatial values are feet. " +
         "1 m = 3.280839895 ft. Do not convert _mm arguments to feet. " +
         "Do not repeat a failed call unchanged. Code tools appear only while the user allows code execution. Preserve the active document unless explicitly asked to change it. " +
@@ -69,6 +70,7 @@ public static class McpServer
         "Every table must be a live native ViewSchedule driven by model parameters. Reuse approved schedules or get_spds_table_profiles/create_spds_schedule/create_spds_table; clarify steel KM/KMD, timber form, standard edition, scope/nested counting, units and formatting. Never create drafting/text snapshots as specifications. " +
         "Each MCP call has its own undo step; minimise destructive scope. For complex work plan briefly, build and verify a representative element, then batch. " +
         "For repeated tower geometry use generate_floor_stack, generate_facade_grid and generate_spire; discover exact schemas. Generators default to preview:true; use preview:false after validation. " +
+        "For UI checks discover inspect_revit_window (requires user consent, never retry refusal). " +
         "For code call validate_csharp before execute_csharp; prefer System.Text.Json. Report warnings as structured fields. Use export_image for actual native view pixels. " +
         "Record sources, confidence and assumed dimensions with set_model_provenance; distinguish native BIM elements from DirectShape geometry. " +
         "For optional experience use verify_model_result and get_verified_experience: execution history alone is not verification, and a previous approach never restricts a better method. " +
@@ -291,10 +293,12 @@ public static class McpServer
     {
         var compact = ExecutingChannel?.CompactTools == true;
         var sb = new StringBuilder(ExecutingChannel?.RulesInSystemPrompt == true
-            ? "The rules for driving Revit are in your system prompt."
+            ? "Follow the Revit rules supplied with this task."
             : compact ? CompactInstructions : Instructions);
         if (ExecutingChannel?.RequireOperationIds == true)
             sb.Append("\n\n").Append(McpOperationReplay.Instructions);
+        // A benchmark must not vary with unrelated user history or learned examples.
+        if (ExecutingChannel?.Benchmark == true) return sb.ToString();
         var memory = MemoryStore.Load();
         if (!string.IsNullOrWhiteSpace(memory))
             sb.Append("\n\nSAVED MEMORY — user preferences and project standards; apply them:\n")

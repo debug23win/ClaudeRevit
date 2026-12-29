@@ -111,6 +111,7 @@ public class App : IExternalApplication
             ToolRegistry.Instance.Register(new CreateViewFilter());
             ToolRegistry.Instance.Register(new ApplyFilterToView());
             ToolRegistry.Instance.Register(new ExportImage());
+            ToolRegistry.Instance.Register(new InspectRevitWindow());
             ToolRegistry.Instance.Register(new SaveDocument());
             ToolRegistry.Instance.Register(new SelectSimilar());
             ToolRegistry.Instance.Register(new DuplicateSheet());
@@ -350,6 +351,7 @@ public class App : IExternalApplication
             });
 
             // Learning mode: capture the model delta of script tool calls (see ScriptJournal).
+            application.ControlledApplication.DocumentChanged += Tools.ToolDispatcher.InvalidateLevels;
             application.ControlledApplication.DocumentChanged += ScriptJournal.OnDocumentChanged;
             LiveSpdsUpdater.Register(application);
             LiveSpdsUpdater.RegisterMaterialTriggers();
@@ -477,6 +479,7 @@ public class App : IExternalApplication
         try { ConnectionNodeUpdater.Unregister(); } catch { }
         ChatWindowHost.Shutdown();
         // Events registered in OnStartup must be unregistered here (Revit add-in contract).
+        try { application.ControlledApplication.DocumentChanged -= Tools.ToolDispatcher.InvalidateLevels; } catch { }
         try { application.ControlledApplication.DocumentChanged -= ScriptJournal.OnDocumentChanged; }
         catch { /* shutting down anyway */ }
         try { application.ControlledApplication.FailuresProcessing -= OnFailuresProcessing; }

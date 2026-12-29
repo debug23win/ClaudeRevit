@@ -119,6 +119,13 @@ internal static class Program
                 var visual = new DrawingVisual();
                 using (var drawing = visual.RenderOpen()) drawing.DrawRectangle(Brushes.Blue, null, new Rect(0, 0, 2000, 1000));
                 var sourceImage = new RenderTargetBitmap(2000, 1000, 96, 96, PixelFormats.Pbgra32); sourceImage.Render(visual);
+                var draft = (TextBox)pane.FindName("InputBox");
+                var draftBefore = draft.Text;
+                await (Task)typeof(ChatPaneView).GetMethod("AttachBitmapAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(pane, new object[] { sourceImage, attachmentRoot })!;
+                var staged = (System.Collections.ObjectModel.ObservableCollection<ChatAttachment>)((ItemsControl)pane.FindName("AttachmentList")).ItemsSource;
+                Check(staged.Single().Kind == "image" && File.Exists(staged[0].LocalPath) && draft.Text == draftBefore, "Image paste lost the draft or attachment");
+                staged.Clear();
                 var imageEncoder = new PngBitmapEncoder(); imageEncoder.Frames.Add(BitmapFrame.Create(sourceImage));
                 using (var imageStream = File.Create(imageFile)) imageEncoder.Save(imageStream);
                 var encodedImage = await Task.Run(() => AttachmentImage.EncodePng(imageFile));
@@ -252,6 +259,7 @@ internal static class Program
                 await Task.Run(() => ClaudeRevit.Tools.ToolDispatcher.NotifyProgress(DocumentSessions.CurrentDocumentKey, "Native stage: 2/3"));
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
                 Check(((TextBlock)view.FindName("StatusText")).Text == "Native stage: 2/3", "Script progress did not reach the independent UI from the API thread");
+                Check(((TextBlock)view.FindName("ElapsedText")).Text.Contains("00:"), "Missing elapsed time after supplement");
                 input.Text = "Черновик сохраняется";
                 typeof(ChatPaneView).GetMethod("StopButton_Click", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(view, new object[] { view, new RoutedEventArgs() });
                 await running;
@@ -333,6 +341,9 @@ internal static class Program
         Check(((ComboBoxItem)backend.SelectedItem).Tag.Equals("codex") && ((ComboBoxItem)judgeBackend.SelectedItem).Tag.Equals("codex"), "Benchmark did not default to subscriptions");
         var models = Box("ModelBox"); var judge = Box("JudgeBox"); var effort = Box("EffortBox"); var judgeEffort = Box("JudgeEffortBox");
         models.SelectedIndex = 1; effort.SelectedItem = "low"; judge.SelectedIndex = 0; judgeEffort.SelectedItem = "high";
+        await (Task)typeof(BenchmarkWindow).GetMethod("RefreshModelsAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(window, new object[] { true })!;
+        Check((string)judgeEffort.SelectedItem == "high", "Refreshing changed judge effort");
         ((Button)window.FindName("RunButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(BenchmarkRunner.Execution == new BenchmarkExecution("codex", "gpt-other", "low"), "Benchmark did not pass selected modeller model/effort");
         Check(BenchmarkRunner.Judge == new BenchmarkExecution("codex", "gpt-test", "high"), "Benchmark did not pass independent judge model/effort");

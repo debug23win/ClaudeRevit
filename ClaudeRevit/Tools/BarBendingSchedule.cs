@@ -167,7 +167,7 @@ public sealed class CreateBarBendingSchedule : IRevitTool
                 if (!positions.Any(p => p.Pos == Cell(schedule, r, "Поз."))) continue;
                 try { body.SetRowHeight(r, rowH); rowsSet++; } catch (Autodesk.Revit.Exceptions.ArgumentException) { } catch (Autodesk.Revit.Exceptions.InvalidOperationException) { }
             }
-            doc.Regenerate();
+            if (rowsSet > 0) doc.Regenerate();
 
             // Place on the sheet: top-left inside the ГОСТ frame unless given.
             var tb = new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().FirstOrDefault();

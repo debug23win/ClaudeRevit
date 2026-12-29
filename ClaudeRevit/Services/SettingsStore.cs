@@ -88,6 +88,18 @@ public static class SettingsStore
     // Compact the tool schemas sent to alternative (OpenAI-compatible) models to save tokens —
     // those providers don't cache the prompt, so the full tool list is re-billed every request.
     // On by default; turn off if a weaker model needs the full descriptions.
+    public static bool AllowWindowInspection
+    {
+        get => Current.AllowWindowInspection;
+        set { Current.AllowWindowInspection = value; Save(); }
+    }
+
+    public static bool AstraAuto
+    {
+        get => Current.AstraAuto;
+        set { Current.AstraAuto = value; Save(); }
+    }
+
     public static bool AltCompactTools
     {
         get => Current.AltCompactTools;
@@ -371,6 +383,8 @@ public static class SettingsStore
         public string AltModel { get; set; } = "";
         public string AltReasoningModel { get; set; } = "";
         public int AltContextK { get; set; } = 0;
+        public bool AllowWindowInspection { get; set; }
+        public bool AstraAuto { get; set; }
         public bool AltCompactTools { get; set; } = true;
         public bool AutoUseAdvisor { get; set; } = true;
         public string AutoExecutorModel { get; set; } = ClaudeModels.DefaultExecutor;

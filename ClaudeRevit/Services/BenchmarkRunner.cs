@@ -122,20 +122,28 @@ public static class BenchmarkRunner
                 }
                 if (DocumentSessions.CurrentDocumentKey != documentKey) throw new InvalidOperationException("Active document changed before the benchmark task.");
                 var chat = new ChatService(ephemeral: true) { SubscriptionMode = false, MaxToolRoundsOverride = maxRoundsPerTask > 0 ? maxRoundsPerTask : int.MaxValue };
-                chat.OnStatus = phase => onStatus($"{task.Id} · {task.Title} · {phase}");
+                var stopwatch = new Stopwatch();
+                long firstCall = -1, firstRevit = -1;
+                chat.OnStatus = phase =>
+                {
+                    if (phase.EndsWith(" · Revit…", StringComparison.Ordinal))
+                        Interlocked.CompareExchange(ref firstRevit, stopwatch.ElapsedMilliseconds, -1);
+                    onStatus($"{task.Id} · {task.Title} · {phase}");
+                };
                 var conversation = new ObservableCollection<ChatMessage> { new() { Role = "user", Text = task.Prompt +
                     "\nBenchmark: keep the current document active; do not save or close it, open another document, or change application/global settings. " +
-                    "Use native tools and verify the actual result. " +
+                    "Start with the first necessary native tool or targeted lookup immediately. Skip a planning preamble and delegation for simple tasks. Verify the actual result. " +
                     "Do not repeatedly discover nonexistent tool names. Exact tool names return one schema." + TaskHints(task) } };
                 chat.OnRound = (round, max) =>
                 {
+                    if (execution.Agent != null) Interlocked.CompareExchange(ref firstCall, stopwatch.ElapsedMilliseconds, -1);
                     onStatus($"{task.Id} · {task.Title} · tool round/call {round}");
                     if (maxRoundsPerTask > 0 && round > maxRoundsPerTask) taskCts.Cancel();
                 };
                 string? error = null;
                 var budgetStopped = false;
                 if (maxSecondsPerTask > 0) taskCts.CancelAfter(TimeSpan.FromSeconds(maxSecondsPerTask));
-                var stopwatch = Stopwatch.StartNew();
+                stopwatch.Start();
                 try
                 {
                     // Exactly the pane's MCP/channel/drain/model-validation path. Explicit API
@@ -155,6 +163,8 @@ public static class BenchmarkRunner
                 catch (Exception ex) { log.Write("modeller_error", new { exception = ex.ToString() }); error = ex.Message; Log.Error($"Benchmark task {task.Id}", ex); }
                 var seconds = stopwatch.Elapsed.TotalSeconds;
                 log.Write("modeller_completed", new { error, budgetStopped, seconds, chat.Timings,
+                    first_cli_call_ms = firstCall < 0 ? (long?)null : firstCall,
+                    first_revit_dispatch_ms = firstRevit < 0 ? (long?)null : firstRevit,
                     messages = conversation.Select(m => new { m.Role, m.Text }) });
                 var finalText = conversation.LastOrDefault(m => m.Role == "assistant")?.Text ?? "";
                 if (DocumentSessions.CurrentDocumentKey != documentKey) throw new InvalidOperationException("Active document changed during the benchmark. Grading stopped; only the owned scratch copy is closed without saving.");
@@ -182,7 +192,7 @@ public static class BenchmarkRunner
                 var metrics = chat.LastTask;
                 var seed=BenchmarkStatistics.SeedFingerprint(before);
                 var environment=BenchmarkStatistics.EnvironmentKey(InitialVersion(before));
-                var comparison=$"{judge.Tag}|{judge.Effort}|{maxRoundsPerTask}|{maxSecondsPerTask}|{resetBetweenTasks}|{BenchmarkObjective.Version}";
+                var comparison=$"v3|{judge.Tag}|{judge.Effort}|{maxRoundsPerTask}|{maxSecondsPerTask}|{resetBetweenTasks}|{BenchmarkObjective.Version}";
                 var reference=BenchmarkCalibration.Resolve(task.Id,seed,environment,comparison,task.ReferenceSeconds);
                 var points = BenchmarkScoring.Calculate(verdict, seconds, reference.Seconds);
                 var row = new BenchmarkResult
@@ -352,7 +362,7 @@ public static class BenchmarkRunner
                 scoring_formula = "quality * (0.8 + 0.2 * min(1, reference_seconds / seconds))",
                 reference_seconds = r.ReferenceSeconds, reference_source = r.ReferenceSource,
                 timing_scope = "modeller_and_tools_excluding_probe_judge_reset",
-                execution_profile = execution.Backend == "api" ? "api_selective_v2" : "compact_mcp_v2",
+                execution_profile = execution.Backend == "api" ? "api_selective_v2" : "compact_mcp_v3",
                 task_suite_version = "v3.8.4",
                 objective_checks = r.Objective,
                 seed_fingerprint = r.SeedFingerprint,

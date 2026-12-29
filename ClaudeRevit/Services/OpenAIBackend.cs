@@ -39,13 +39,25 @@ public sealed class OpenAIBackend
         JsonArray toolsJson,
         Func<string, Task> onTextDelta,
         CancellationToken ct,
-        string? modelOverride = null)
+        string? modelOverride = null, string? inspectionDocument = null)
     {
         var baseUrl = NormalizeBaseUrl(SettingsStore.AltBaseUrl);
         if (OpenAIResponses.UsesResponses(baseUrl))
+        {
+            var model = string.IsNullOrWhiteSpace(modelOverride) ? SettingsStore.AltModel : modelOverride;
+            async Task<string> Capture(CancellationToken token)
+            {
+                var raw = await ToolDispatcher.Instance.ExecuteAsync("inspect_revit_window",
+                    new Dictionary<string, JsonElement>(), token, inspectionDocument);
+                var id = JsonNode.Parse(raw)?["image_id"]?.GetValue<string>();
+                return ViewImageStore.Find(id ?? "", inspectionDocument!, null)?.Base64
+                    ?? throw new InvalidOperationException("Revit screenshot not approved or unavailable.");
+            }
+            var inspect = model == "gpt-6.3-astra" && inspectionDocument != null && SettingsStore.AllowWindowInspection;
             return await OpenAIResponses.SendAsync(baseUrl, ApiKeyStore.LoadAlt(),
-                OpenAIResponses.BuildRequest(string.IsNullOrWhiteSpace(modelOverride) ? SettingsStore.AltModel : modelOverride,
-                    systemPrompt, history, dynamicContext, toolsJson), onTextDelta, ct);
+                OpenAIResponses.BuildRequest(model, systemPrompt, history, dynamicContext, toolsJson,
+                    automatic: SettingsStore.AstraAuto), onTextDelta, ct, screenshot: inspect ? Capture : null);
+        }
         var body = new JsonObject
         {
             ["model"] = string.IsNullOrWhiteSpace(modelOverride) ? SettingsStore.AltModel : modelOverride,

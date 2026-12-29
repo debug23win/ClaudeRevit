@@ -38,6 +38,27 @@ public static class AttachmentStore
                 Files.TryUpdate(pair.Key, pair.Value with { Content = null }, pair.Value);
         }
     }
+    internal static ChatAttachment ImportClipboardPng(Stream png, long remaining, string? root)
+    {
+        if (png.Length > Math.Min(remaining, MaxFileBytes)) throw new IOException("PNG exceeds attachment size limit.");
+        var id = Guid.NewGuid().ToString("N");
+        var name = $"Clipboard-{DateTime.Now:HHmmss}-{id[..5]}.png";
+        var directory = Path.Combine(root ?? Root, id);
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, name);
+        try
+        {
+            png.Position = 0;
+            using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                png.CopyTo(output);
+            var content = AttachmentReader.Read(path, CancellationToken.None);
+            var info = new ChatAttachment(id, name, path, png.Length, content.Kind, content.Notice);
+            Cache(new(info, content));
+            return info;
+        }
+        catch { if (File.Exists(path)) File.Delete(path); Directory.Delete(directory); throw; }
+    }
+
     public static async Task<ChatAttachment> ImportAsync(string source, CancellationToken ct = default, string? root = null)
     {
         return await Task.Run(() =>

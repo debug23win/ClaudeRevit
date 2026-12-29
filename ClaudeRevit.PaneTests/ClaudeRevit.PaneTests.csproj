@@ -8,6 +8,7 @@
     <RollForward>Major</RollForward>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../ClaudeRevit/Services/ToolProfile.cs" Link="ToolProfile.cs" />
     <Compile Include="..\ClaudeRevit\UI\MarkdownProps.cs" Link="MarkdownProps.cs" />
     <Compile Include="..\ClaudeRevit\UI\MarkdownInlineRenderer.cs" Link="MarkdownInlineRenderer.cs" />
     <PackageReference Include="PdfPig" Version="0.1.16" />

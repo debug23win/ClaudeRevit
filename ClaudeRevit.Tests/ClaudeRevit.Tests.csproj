@@ -12,6 +12,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../ClaudeRevit/Tools/SpatialIndex.cs" Link="src/SpatialIndex.cs" />
+    <Compile Include="../ClaudeRevit/Services/DeltaBuffer.cs" Link="src/DeltaBuffer.cs" />
+    <Compile Include="../ClaudeRevit/Services/ToolProfile.cs" Link="src/ToolProfile.cs" />
     <Compile Include="../ClaudeRevit/Services/CatalogPage.cs" Link="src/CatalogPage.cs" />
     <Compile Include="..\ClaudeRevit\Services\BenchmarkObjective.cs" Link="src\BenchmarkObjective.cs" />
     <Compile Include="..\ClaudeRevit\Services\BenchmarkStatistics.cs" Link="src\BenchmarkStatistics.cs" />

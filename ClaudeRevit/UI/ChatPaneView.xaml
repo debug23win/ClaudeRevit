@@ -205,8 +205,8 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Orientation="Horizontal">
-                <TextBlock x:Name="StatusText" Foreground="#888" FontSize="11" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="0">
+                <TextBlock x:Name="StatusText" TextTrimming="CharacterEllipsis" Foreground="#40536B" FontSize="11" VerticalAlignment="Center" />
                 <TextBlock x:Name="UpdateNotice" FontSize="11" Foreground="#1565C0" Margin="8,0,0,0"
                            VerticalAlignment="Center" Cursor="Hand" Visibility="Collapsed"
                            TextDecorations="Underline" MouseLeftButtonUp="UpdateNotice_Click"
@@ -218,6 +218,15 @@
         </Grid>
 
         <StackPanel Grid.Row="4" Margin="8">
+        <TextBlock x:Name="ElapsedText" FontSize="12" Foreground="#176095" TextWrapping="Wrap" Visibility="Collapsed" />
+        <WrapPanel Margin="0,3,0,5">
+            <Button x:Name="VoiceButton" Padding="5,2" Click="Voice_Click" />
+            <Button x:Name="ReviewButton" Padding="5,2" Click="Review_Click" />
+            <Button x:Name="DrawingButton" Padding="5,2" Click="Drawing_Click" />
+            <Button x:Name="SkydiveButton" Content="Skydive" Padding="5,2" Click="Skydive_Click" />
+            <Button x:Name="ResumeButton" Padding="5,2" Visibility="Collapsed" Click="Resume_Click" />
+            <Button x:Name="ProfileButton" Padding="5,2" Click="Profile_Click" />
+        </WrapPanel>
         <Border x:Name="AttachmentBorder" Visibility="Collapsed" Background="#E3F2FD" CornerRadius="4" Padding="5" Margin="0,0,0,5">
             <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto">
                 <ItemsControl x:Name="AttachmentList">
@@ -225,6 +234,7 @@
                         <DataTemplate>
                             <DockPanel Margin="0,2">
                                 <Button DockPanel.Dock="Right" Content="×" Width="22" Height="22" Tag="{Binding}" Click="RemoveAttachment_Click" ToolTip="Remove attachment / Удалить вложение" />
+                                <Image DockPanel.Dock="Left" Loaded="Thumbnail_Loaded" Visibility="Collapsed" Width="48" Height="36" Stretch="Uniform" Margin="0,0,6,0" />
                                 <TextBlock Text="{Binding Display}" ToolTip="{Binding Tooltip}" TextWrapping="Wrap" VerticalAlignment="Center" />
                             </DockPanel>
                         </DataTemplate>
@@ -247,7 +257,7 @@
                      MinHeight="60" MaxHeight="180"
                      VerticalScrollBarVisibility="Auto"
                      Padding="8" BorderBrush="#CCC"
-                     ToolTip="Enter — send, Shift+Enter — new line"
+                     ToolTip="Enter — send, Shift+Enter — new line, Ctrl+V — paste image / Вставить изображение"
                      PreviewKeyDown="InputBox_PreviewKeyDown" />
             <StackPanel Grid.Column="2" Margin="6,0,0,0">
                 <Button x:Name="SendButton" Content="Send" Width="80" MinHeight="30" Click="SendButton_Click" />

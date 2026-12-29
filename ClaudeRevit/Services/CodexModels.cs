@@ -37,6 +37,19 @@ public static class CodexModels
         return models;
     }
 
+    // Deliberately narrow. No edits, supplements, file analysis or compound prompts.
+    public static bool SimpleRead(string text) => text.Length <= 80 &&
+        System.Text.RegularExpressions.Regex.IsMatch(text.Trim(),
+            @"^(?:что выделено|какой активный вид|сколько (?:стен|окон|дверей|уровней)|список уровней|what is selected|list levels|count (?:walls|doors|windows|levels)|active view)[?.]?$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    public static string? AutomaticEffort(CodexModel model, bool simple)
+    {
+        if (simple && model.Efforts.Contains("low")) return "low";
+        if (model.DefaultEffort is "max" or "xhigh" or "ultra" or "persistent") return model.DefaultEffort;
+        return model.Efforts.Contains("high") ? "high" : model.DefaultEffort;
+    }
+
     public static (string Model, string? Effort) Select(IReadOnlyList<CodexModel> models, string? model, string? effort)
     {
         var selected = string.IsNullOrWhiteSpace(model)

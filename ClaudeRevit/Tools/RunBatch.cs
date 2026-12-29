@@ -17,7 +17,7 @@ public class RunBatch : IRevitTool
     public string Name => "run_batch";
 
     public string Description =>
-        "Runs one other tool repeatedly in a SINGLE round and transaction — the way to do repetitive " +
+        "Use tool=plan for up to 200 atomic mixed items {tool, arguments} with fixed inputs: create_level, create_wall, create_grid, create_floor, create_beam, create_structural_column. No references to earlier outputs. Otherwise runs one other tool repeatedly in a SINGLE round and transaction — the way to do repetitive " +
         "work cheaply (e.g. place 20 columns, create 10 walls/beams/grids/levels, place many family " +
         "instances, set a parameter on many elements). Pass 'tool' (the tool's name) and 'items' (an " +
         "array where each entry is exactly the arguments that tool takes for one call). Returns one " +
@@ -53,6 +53,7 @@ public class RunBatch : IRevitTool
         if (string.IsNullOrWhiteSpace(toolName))
             throw new InvalidOperationException("'tool' (the name of the tool to batch) is required.");
 
+        if (toolName == "plan") return ExecutePlan(input, app);
         if (toolName is "run_batch" or "execute_csharp" or "run_dynamo_python")
             throw new InvalidOperationException($"run_batch can't wrap '{toolName}' — call it directly.");
 
@@ -105,9 +106,14 @@ public class RunBatch : IRevitTool
             try
             {
                 sub.Start();
-                var raw = inner.Execute(args, app);
+                var raw = Invoke(inner, args, app);
                 var succeeded = Services.ToolResult.LooksSuccessful(raw);
-                if (succeeded) { sub.Commit(); ok++; } else sub.RollBack();
+                if (succeeded)
+                {
+                    succeeded = sub.Commit() == TransactionStatus.Committed;
+                    if (succeeded) ok++;
+                }
+                else sub.RollBack();
                 results.Add(new { index, ok = succeeded, rolled_back = !succeeded, result = AsJson(raw) });
             }
             catch (OperationCanceledException) { throw; }
@@ -121,6 +127,52 @@ public class RunBatch : IRevitTool
         }
 
         return Services.Json.Serialize(new { tool = toolName, count = index, ok, failed = index - ok, results });
+    }
+
+    private static string Invoke(IRevitTool tool, Dictionary<string, JsonElement> args, UIApplication app)
+    {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool ok = false;
+        try
+        {
+            var result = tool.Execute(args, app);
+            ok = Services.ToolResult.LooksSuccessful(result);
+            return result;
+        }
+        finally { Services.ToolProfile.Record("batch/" + tool.Name, start, ok); }
+    }
+
+    // The dispatcher owns a single outer transaction. A failed step aborts all earlier writes.
+    private static string ExecutePlan(IReadOnlyDictionary<string, JsonElement> input, UIApplication app)
+    {
+        if (!input.TryGetValue("items", out var items) || items.ValueKind != JsonValueKind.Array ||
+            items.GetArrayLength() is < 1 or > 200) throw new ToolInputException("Expected 1–200 steps.");
+        var steps = new List<(IRevitTool Tool, Dictionary<string, JsonElement> Args)>();
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("tool", out var id) ||
+                id.ValueKind != JsonValueKind.String || !item.TryGetProperty("arguments", out var args) ||
+                args.ValueKind != JsonValueKind.Object) throw new ToolInputException("Expected {tool, arguments}.");
+            var tool = ToolRegistry.Instance.Get(id.GetString()!);
+            if (tool is not (CreateWall or CreateGrid or CreateFloor or CreateBeam or CreateLevel or CreateStructuralColumn)
+                || !tool.RequiresTransaction || tool.RequiresConfirmation || tool.IsScriptTool ||
+                tool.RequiresCodeExecutionOptIn || tool.RequiresNoTurnGroup || !ToolPolicy.IsEnabled(tool))
+                throw new ToolInputException("Step not available in an atomic plan: " + id.GetString());
+            var values = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(args)!;
+            tool.Preflight(values, app);
+            steps.Add((tool, values));
+        }
+        var results = new List<object>();
+        foreach (var (tool, args) in steps)
+        {
+            ToolContext.ThrowIfCancelled();
+            ToolContext.ReportProgress(results.Count, steps.Count, tool.Name);
+            var raw = Invoke(tool, args, app);
+            if (!Services.ToolResult.LooksSuccessful(raw))
+                throw new ToolInputException($"Plan step {results.Count + 1} ({tool.Name}) failed: {Services.ToolResult.ErrorMessage(raw)}");
+            results.Add(new { tool = tool.Name, result = AsJson(raw) });
+        }
+        return Services.Json.Serialize(new { ok = true, results });
     }
 
     // Nest the inner tool's JSON result as structured data rather than an escaped string; fall back

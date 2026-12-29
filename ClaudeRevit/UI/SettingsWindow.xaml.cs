@@ -33,6 +33,7 @@ public partial class SettingsWindow : Window
         "openai" => ("https://api.openai.com/v1", "gpt-5-mini", 400),
         // GPT-5.6 / GPT-6 family: 1,050,000-token context, 128,000 max output. Identifiers are
         // used as-is — this family publishes no dated snapshot suffixes.
+        "astra63" => ("https://api.openai.com/v1", "gpt-6.3-astra", SettingsStore.AltContextK),
         "astra" => ("https://api.openai.com/v1", "gpt-6-astra", 1050),
         "sol" => ("https://api.openai.com/v1", "gpt-5.6-sol", 1050),
         "terra" => ("https://api.openai.com/v1", "gpt-5.6-terra", 1050),
@@ -85,6 +86,8 @@ public partial class SettingsWindow : Window
             McpSession.Changed -= OnMcpClientsChanged;
         };
         UpdateMcpConfig();
+        WindowInspectionBox.IsChecked = SettingsStore.AllowWindowInspection;
+        AstraAutoBox.IsChecked = SettingsStore.AstraAuto;
         AltCompactToolsBox.IsChecked = SettingsStore.AltCompactTools;
 
         // Order matters: selecting the combo fires SelectionChanged (fields are empty →
@@ -467,6 +470,8 @@ public partial class SettingsWindow : Window
         SettingsStore.KimiExe = KimiExeBox.Text?.Trim() ?? "";
         SettingsStore.McpModelOverride = McpModelOverrideBox.Text?.Trim() ?? "";
         try { McpServer.ApplyFromSettings(); } catch (Exception ex) { Log.Error("MCP apply failed", ex); }
+        SettingsStore.AllowWindowInspection = WindowInspectionBox.IsChecked == true;
+        SettingsStore.AstraAuto = AstraAutoBox.IsChecked == true;
         SettingsStore.AltCompactTools = AltCompactToolsBox.IsChecked == true;
         SettingsStore.UiLanguage = _lang;
         if (balanceChanged)

@@ -165,7 +165,7 @@ public sealed class UpsertConnectionNode:IRevitTool
                     if(binding!=null)throw new ToolInputException("A managed part is missing; provide a replacement element_id or remove it explicitly.");
                     var type=NativeToolUtil.Element(doc,p.FamilyTypeId??0) as FamilySymbol??throw new ToolInputException("family_type_id must be a loaded FamilySymbol.");
                     if(type.Family.FamilyPlacementType!=FamilyPlacementType.OneLevelBased)throw new ToolInputException("Only unhosted point-based families can be generated here. Use native beam/column/hosted placement tools then bind their IDs.");
-                    if(!type.IsActive)type.Activate();doc.Regenerate();
+                    if (!type.IsActive) { type.Activate(); doc.Regenerate(); }
                     var level=p.LevelId!=null?NativeToolUtil.Element(doc,p.LevelId.Value) as Level:null;
                     e=level==null?doc.Create.NewFamilyInstance(XYZ.Zero,type,StructuralType.NonStructural):doc.Create.NewFamilyInstance(XYZ.Zero,type,level,StructuralType.NonStructural);
                     owned=true;created.Add(e.Id.Value);

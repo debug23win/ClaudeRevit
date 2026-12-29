@@ -28,6 +28,8 @@ namespace ClaudeRevit.Services
         public bool SubscriptionMode { get; set; }
         public Func<string, string, Task<bool>>? ConfirmToolAsync;
         public Action<int, int>? OnRound;
+        public bool HasInterruptedCodexTurn => false;
+        public string? LastRunError => null;
         public Action<string>? OnStatus;
         public static McpAgentSelection? SentSelection;
         public static TaskCompletionSource? Pending;
@@ -56,6 +58,7 @@ namespace ClaudeRevit.Services
     }
     public static class CodexModelCatalog
     {
+        public static string? LastExecutable => null;
         public static Task<IReadOnlyList<CodexModel>> ReadAsync(string exe, string workDir, CancellationToken ct, bool forceRefresh = false) =>
             Task.FromResult<IReadOnlyList<CodexModel>>(new[] {
                 new CodexModel("gpt-test", "Test model", "medium", new[] { "low", "medium", "high" }, true),

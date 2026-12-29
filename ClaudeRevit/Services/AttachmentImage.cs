@@ -18,7 +18,11 @@ internal static class AttachmentImage
         image.StreamSource = input;
         if (longest > 1568) { if (frame.PixelWidth >= frame.PixelHeight) image.DecodePixelWidth = 1568; else image.DecodePixelHeight = 1568; }
         image.EndInit(); image.Freeze();
-        BitmapSource source = image;
+        return EncodePng(image);
+    }
+
+    public static byte[] EncodePng(BitmapSource source)
+    {
         while (true)
         {
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(source));

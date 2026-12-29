@@ -51,7 +51,14 @@ public class ToolDispatcher : IExternalEventHandler
     private ToolDispatcher(ToolRegistry registry) => _registry = registry;
     public static event Action<string, string>? ProgressChanged;
     private static void ReportProgress(string documentKey, string stage, Services.McpTurnChannel? channel)
-    { if (channel?.Progress is { } progress) progress(stage); else ProgressChanged?.Invoke(documentKey, stage); }
+    {
+        try
+        {
+            if (channel?.Progress is { } progress) progress(stage);
+            else ProgressChanged?.Invoke(documentKey, stage);
+        }
+        catch (Exception ex) { Services.Log.Error("Tool progress notification failed", ex); }
+    }
 
     public Task BeginTurnAsync(string label, CancellationToken ct = default, string? documentKey = null)
     {
@@ -71,7 +78,21 @@ public class ToolDispatcher : IExternalEventHandler
         return tcs.Task;
     }
 
-    public Task<string> ExecuteAsync(
+    public async Task<string> ExecuteAsync(string name, IReadOnlyDictionary<string, JsonElement> input,
+        CancellationToken ct = default, string? documentKey = null)
+    {
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool ok = false;
+        try
+        {
+            var raw = await DispatchAsync(name, input, ct, documentKey).ConfigureAwait(false);
+            ok = ResultLooksOk(raw);
+            return raw;
+        }
+        finally { Services.ToolProfile.Record(name, start, ok); }
+    }
+
+    private Task<string> DispatchAsync(
         string name,
         IReadOnlyDictionary<string, JsonElement> input,
         CancellationToken ct = default, string? documentKey = null)
@@ -497,6 +518,7 @@ public class ToolDispatcher : IExternalEventHandler
 
         // Log before running so, if a tool corrupts the model and Revit crashes on the
         // next redraw, the log's last line names the culprit tool and its arguments.
+        ReportProgress(job.DocumentKey, job.Name + " · Revit…", job.Channel);
         Services.Log.Info($"tool → {job.Name} {SafeArgs(job.Input)}");
         if (Services.TaskJournal.IsCaptured(job.TaskId))
             Services.TaskJournal.Append(new { kind = "tool_started", utc = DateTime.UtcNow, task_id = job.TaskId,
@@ -709,6 +731,7 @@ public class ToolDispatcher : IExternalEventHandler
             }
             catch (Exception ex) { Services.Log.Error("Tool diagnostics failed",ex); }
             finally { ToolDispatcher.PopSuppress(); }
+            ReportProgress(job.DocumentKey, $"{job.Name} · {executionWatch.Elapsed.TotalSeconds:F1}s → AI…", job.Channel);
             Services.Log.Info($"tool timing {job.Name}: queue={queueTime.TotalSeconds:0.000}s execution={executionWatch.Elapsed.TotalSeconds:0.000}s");
         }
         if (cancelled) job.Tcs.TrySetCanceled(job.Ct);
@@ -727,6 +750,33 @@ public class ToolDispatcher : IExternalEventHandler
         return Services.ToolResult.LooksSuccessful(result);
     }
 
+    // Only immutable primitive values. No document roots, notes, selections or active views.
+    private sealed record LevelSnapshot(int Count, object[] Items, string Units);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Document, LevelSnapshot> Levels = new();
+    internal static void InvalidateLevels(object? sender, Autodesk.Revit.DB.Events.DocumentChangedEventArgs args)
+        // Revit may return a different managed wrapper for the same document.
+        => Levels.Clear();
+
+    private static LevelSnapshot ReadLevels(Document doc)
+    {
+        var allLevels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
+            .OrderBy(l => l.Elevation).ToList();
+        // This context trails EVERY request uncached — keep it small. A tower with hundreds of
+        // levels would otherwise re-bill the whole list every round; cap it and let the model
+        // call get_levels for the full set when it actually needs them.
+        var levels = allLevels.Take(40).Select(l => new { id = l.Id.Value, name = l.Name, elevation_ft = l.Elevation, elevation_mm = l.Elevation * Units.MmPerFoot }).ToArray();
+
+        string units;
+        try
+        {
+            var fmt = doc.GetUnits().GetFormatOptions(SpecTypeId.Length);
+            units = fmt.GetUnitTypeId().TypeId;
+        }
+        catch { units = "(unknown)"; }
+
+        return new(allLevels.Count, levels, units);
+    }
+
     private void HandleGetContext(UIApplication app, GetContextJob job)
     {
         try
@@ -739,21 +789,7 @@ public class ToolDispatcher : IExternalEventHandler
             }
 
 
-            var allLevels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
-                .OrderBy(l => l.Elevation).ToList();
-            // This context trails EVERY request uncached — keep it small. A tower with hundreds of
-            // levels would otherwise re-bill the whole list every round; cap it and let the model
-            // call get_levels for the full set when it actually needs them.
-            var levels = allLevels.Take(40).Select(l => new { id = l.Id.Value, name = l.Name, elevation_ft = l.Elevation, elevation_mm = l.Elevation * Units.MmPerFoot }).ToArray();
-
-            string units;
-            try
-            {
-                var fmt = doc.GetUnits().GetFormatOptions(SpecTypeId.Length);
-                units = fmt.GetUnitTypeId().TypeId;
-            }
-            catch { units = "(unknown)"; }
-
+            var snapshot = doc.IsModifiable ? ReadLevels(doc) : Levels.GetValue(doc, ReadLevels);
             var projectNotes = Services.MemoryStore.LoadProject(doc.Title, doc.PathName);
 
             var info = new
@@ -762,10 +798,10 @@ public class ToolDispatcher : IExternalEventHandler
                 is_family_document = doc.IsFamilyDocument,
                 active_view = doc.ActiveView?.Name,
                 active_view_id = doc.ActiveView?.Id.Value,
-                length_units = units,
-                level_count = allLevels.Count,
-                levels,
-                levels_truncated = allLevels.Count > levels.Length,
+                length_units = snapshot.Units,
+                level_count = snapshot.Count,
+                levels = snapshot.Items,
+                levels_truncated = snapshot.Count > snapshot.Items.Length,
                 standards = GetProjectStandards.ContextSummary(doc),
                 project_notes = string.IsNullOrWhiteSpace(projectNotes) ? null : projectNotes
             };

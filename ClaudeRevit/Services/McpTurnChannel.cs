@@ -27,6 +27,7 @@ public sealed class McpTurnChannel
     // Set when the CLI on this channel already received the driving rules in its system prompt
     // (Claude Code's --append-system-prompt); the handshake then omits them instead of sending the
     // same text a second time on every run.
+    public bool Benchmark { get; set; }
     public bool RulesInSystemPrompt { get; set; }
     private long _toolWaitTicks;
     private long _queueTicks, _executionTicks;

@@ -68,7 +68,7 @@
         <Border DockPanel.Dock="Top" Background="#EEF4FF" BorderBrush="#CFE0FF" BorderThickness="1"
                 Padding="8,5" Margin="0,0,0,8" x:Name="NowPanel" Visibility="Collapsed">
             <TextBlock x:Name="NowText" FontFamily="Consolas" FontSize="12"
-                       Text="idle" TextTrimming="CharacterEllipsis"
+                       Text="idle" TextWrapping="Wrap"
                        ToolTip="The clock keeps ticking while it works — if it freezes for a long time, Revit is busy on a heavy operation." />
         </Border>
 
