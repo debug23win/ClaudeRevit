@@ -21,6 +21,12 @@ internal static class WritePlans
 
     // The document changed in a way a preview could not have foreseen.
     public static void Bump(string documentKey) => Versions.AddOrUpdate(documentKey, 1, (_, v) => v + 1);
+    internal static void Close(string key)
+    {
+        Versions.TryRemove(key,out _);
+        foreach(var pair in Plans)
+            if(pair.Value.DocumentKey==key)Plans.TryRemove(pair.Key,out _);
+    }
     private static long Version(string documentKey) => Versions.GetValueOrDefault(documentKey);
 
     public static string InputHash(IReadOnlyDictionary<string, JsonElement> input)

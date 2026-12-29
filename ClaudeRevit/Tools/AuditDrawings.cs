@@ -83,7 +83,9 @@ public sealed class AuditDrawings : IRevitTool
                         try
                         {
                             var text=new List<TagLayout.Box>();
-                            foreach(var e in new FilteredElementCollector(doc,view.Id).WhereElementIsNotElementType())
+                            using var annotations = new FilteredElementCollector(doc,view.Id).WhereElementIsNotElementType()
+                                .WherePasses(new ElementMulticlassFilter(new[]{typeof(IndependentTag),typeof(Dimension),typeof(TextNote)}));
+                            foreach(var e in annotations)
                             {
                                 if(e is IndependentTag tag && tag.IsOrphaned)Flag("orphan_tag",e.Id.Value);
                                 if(e is Dimension dim && (dim.NumberOfSegments==0?!string.IsNullOrWhiteSpace(dim.ValueOverride):

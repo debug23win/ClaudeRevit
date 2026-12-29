@@ -18,6 +18,7 @@ internal sealed class ModelChangeCapture
     private const int IdLimit=500;      // ids written to the journal per list (counts stay exact)
     private static ModelChangeCapture? _current;
     private readonly Document _doc;
+    private readonly string _documentKey;
     private readonly HashSet<long> _added=new(),_modified=new(),_deleted=new();
     private readonly Dictionary<long,Info> _seen=new();
     private static Info Snapshot(Element? e)
@@ -36,7 +37,7 @@ internal sealed class ModelChangeCapture
         }
         catch (Exception ex) { return new { id, status = "incomplete", reason = ex.Message }; }
     }
-    public ModelChangeCapture(Document doc,string key){_doc=doc;_current=this;}
+    public ModelChangeCapture(Document doc,string key){_doc=doc;_documentKey=key;_current=this;}
     // What the finished call left in the model (zero when it rolled back), for the action history.
     public int AddedCount{get;private set;}
     public int ModifiedCount{get;private set;}
@@ -58,6 +59,9 @@ internal sealed class ModelChangeCapture
             if (!UndoSequencer.Active) ActionHistory.Invalidate(changedKey);
         }
         if(c==null||!Services.DocumentSessions.Same(c._doc,e.GetDocument()))return;
+        // Invalidate earlier previews on agent edits too. A fresh preview token is
+        // created only after all transaction and rollback notifications finish.
+        WritePlans.Bump(c._documentKey);
         foreach(var id in e.GetAddedElementIds()){c._added.Add(id.Value);c.Sample(id);}
         foreach(var id in e.GetModifiedElementIds()){c._modified.Add(id.Value);c.Sample(id);}
         foreach(var id in e.GetDeletedElementIds())c._deleted.Add(id.Value);
