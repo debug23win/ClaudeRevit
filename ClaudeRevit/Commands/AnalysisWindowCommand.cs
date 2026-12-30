@@ -31,9 +31,9 @@ public sealed class AnalysisWindowCommand : IExternalCommand
             b.Click += (_, _) => { if (Selected() is { Finished: false } job) action(job); };
             actions.Children.Add(b);
         }
-        ButtonFor("Пауза после шага", j => j.Paused = true);
+        ButtonFor("Пауза после шага", j => j.Pause());
         ButtonFor("Продолжить", j => j.Paused = false);
-        ButtonFor("Отменить", j => j.Stop.Cancel());
+        ButtonFor("Отменить", j => j.Cancel());
         DockPanel.SetDock(actions, Dock.Bottom); DockPanel.SetDock(detail, Dock.Bottom);
         panel.Children.Add(actions); panel.Children.Add(detail); panel.Children.Add(list);
         window.Content = panel;
@@ -44,7 +44,7 @@ public sealed class AnalysisWindowCommand : IExternalCommand
             jobs = AnalysisJobs.List(DocumentSessions.CurrentDocumentKey);
             list.ItemsSource = jobs.Select(j => $"{j.Id[..8]}  {j.Done,2}/{j.Total,-2}  {j.Clock.Elapsed:hh\\:mm\\:ss}   {j.Stage} {(j.Stale ? "устарело" : "")} {(j.Paused ? "пауза запрошена" : "")}").ToArray();
             list.SelectedIndex = jobs.Length == 0 ? -1 : Math.Max(0, Array.IndexOf(jobs, selected));
-            detail.Text = Selected() is { } job ? $"{job.Id} · {job.Error ?? (job.Finished ? "Завершено" : $"Последний шаг {(Environment.TickCount64 - Interlocked.Read(ref job.Last)) / 1000} с назад")}" :
+            detail.Text = Selected() is { } job ? $"{job.Id} · Повторов {job.Retries}, разбиений {job.Replans} · {job.Error ?? (job.Finished ? job.Stage : $"Последний шаг {(Environment.TickCount64 - Interlocked.Read(ref job.Last)) / 1000} с назад")}" :
                 "Пока нет задач. Попросите агента запустить фоновый анализ через analysis_jobs.";
         }
         timer.Tick += (_, _) => Refresh();

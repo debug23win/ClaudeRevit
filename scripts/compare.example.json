@@ -1,0 +1,15 @@
+{
+  "rvt": "C:\\Bench\\Copy.rvt",
+  "sha256": "replace-with-lowercase-file-hash",
+  "rounds": 5,
+  "verify_server": "ClaudeRevit",
+  "servers": {
+    "ClaudeRevit": {"command":["powershell.exe","-NoProfile","-File","C:\\Bench\\revit-mcp-bridge.ps1"],"tool":"filter_elements","count":"total_matched"},
+    "DraftCodeLab": {"command":["C:\\Bench\\RevitMCP.Cli.exe"],"tool":"query_elements","count":"totalCount"}
+  },
+  "tasks":[
+    {"prompt":"Count wall instances in the whole host project","category":"Walls","expected":42},
+    {"prompt":"Count door instances in the whole host project","category":"Doors","expected":10},
+    {"prompt":"Count floor instances in the whole host project","category":"Floors","expected":3}
+  ]
+}

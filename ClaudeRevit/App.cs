@@ -245,6 +245,7 @@ public class App : IExternalApplication
             DocumentSessions.Closed += AnalysisJobs.Close;
             ToolRegistry.Instance.Register(new ReviewPdf());
             ToolRegistry.Instance.Register(new KrFrame());
+            ToolRegistry.Instance.Register(new CheckBeam());
             ToolRegistry.Instance.Register(new KrIssue());
             ToolRegistry.Instance.Register(new AuditDrawings());
             ToolRegistry.Instance.Register(new ReviewParameters());
@@ -399,6 +400,7 @@ public class App : IExternalApplication
                 catch (Exception ex) { Services.Log.Error("Startup pattern fold failed", ex); }
             });
 
+            DocumentSessions.Changed += AnalysisJobs.Recover;
             DocumentSessions.Initialize(application);
             SelectionService.Initialize(application);
 
@@ -500,6 +502,7 @@ public class App : IExternalApplication
         DocumentSessions.Closed -= ProjectData.Close;
         DocumentSessions.Closed -= WritePlans.Close;
         DocumentSessions.Closed -= AnalysisJobs.Close;
+        DocumentSessions.Changed -= AnalysisJobs.Recover;
         AnalysisJobs.Shutdown();
         ProjectData.Shutdown();
         ChatWindowHost.Shutdown();

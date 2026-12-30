@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using SQLitePCL;
 
 namespace ClaudeRevit.Services;
 
@@ -10,7 +11,7 @@ internal sealed record IndexRow(long Id, string Uid, string Category, string Nam
     string Mark, double? Length, double? Area, double? Volume);
 internal sealed record IndexQuery(string Action, string Source = "live", string Other = "", string Category = "",
     string Search = "", string Group = "", string Measure = "volume_m3", int Offset = 0, int Limit = 100,
-    long? LevelId = null, long? TypeId = null);
+    long? LevelId = null, long? TypeId = null, long? AfterId = null, JsonElement? Cursor = null);
 
 internal sealed class ProjectIndex : IDisposable
 {
@@ -57,6 +58,66 @@ internal sealed class ProjectIndex : IDisposable
         q.Parameters.AddWithValue("$src", src);
         return q.ExecuteScalar() is long rev ? rev : -1;
     }
+    // Reuse one native statement inside the connection's active transaction.
+    // SqliteCommand.ExecuteNonQuery creates a reader and boxes every value per row.
+    private sealed class Statement : IDisposable
+    {
+        private readonly sqlite3_stmt stmt;
+        private static void Check(int rc)
+        {
+            if (rc != raw.SQLITE_OK) throw new InvalidOperationException($"SQLite index operation failed ({rc}).");
+        }
+        internal Statement(sqlite3 db, string sql) => Check(raw.sqlite3_prepare_v2(db, sql, out stmt));
+        internal void Set(int n, string value) => Check(raw.sqlite3_bind_text(stmt,n,value));
+        internal void Set(int n, long value) => Check(raw.sqlite3_bind_int64(stmt,n,value));
+        private void Metric(int n,double? value) => Check(value.HasValue ? raw.sqlite3_bind_double(stmt,n,value.Value) : raw.sqlite3_bind_null(stmt,n));
+        internal void Bind(IndexRow r)
+        {
+            Set(1,r.Id); Set(2,r.Uid); Set(3,r.Category); Set(4,r.Name);
+            Set(5,r.TypeId); Set(6,r.LevelId); Set(7,r.Mark);
+            Metric(8,r.Length); Metric(9,r.Area); Metric(10,r.Volume);
+        }
+        internal bool Contains(IndexRow r)
+        {
+            Bind(r);
+            int rc=raw.sqlite3_step(stmt);
+            if(rc is not (raw.SQLITE_ROW or raw.SQLITE_DONE))throw new InvalidOperationException($"SQLite verification failed ({rc}).");
+            Check(raw.sqlite3_reset(stmt));
+            return rc==raw.SQLITE_ROW;
+        }
+        internal void Run()
+        {
+            int rc=raw.sqlite3_step(stmt);
+            if(rc!=raw.SQLITE_DONE)throw new InvalidOperationException($"SQLite index insert failed ({rc}).");
+            Check(raw.sqlite3_reset(stmt));
+        }
+        public void Dispose()=>stmt.Dispose();
+    }
+
+    // Compare every source row and total cardinality without retaining an ID set.
+    internal (int Checked, long Indexed, int Different, List<long> Sample) Verify(IEnumerable<IndexRow> source, CancellationToken ct)
+    {
+        // One read snapshot avoids a lock/unlock cycle per element.
+        using var tx=db.BeginTransaction(deferred:true);
+        using var check=new Statement(db.Handle!, """
+            SELECT 1 FROM rows_data WHERE src='live' AND id=? AND uid=? AND category=? AND name=?
+            AND type_id=? AND level_id=? AND mark=? AND length_m IS ? AND area_m2 IS ? AND volume_m3 IS ?
+            """);
+        int seen=0,bad=0;
+        var sample=new List<long>();
+        foreach(var row in source)
+        {
+            ct.ThrowIfCancellationRequested();
+            seen++;
+            if(check.Contains(row))continue;
+            bad++;
+            if(sample.Count<20)sample.Add(row.Id);
+        }
+        using var count=Sql("SELECT count(*) FROM rows_data WHERE src='live'",tx);
+        long indexed=(long)count.ExecuteScalar()!;
+        tx.Commit();
+        return (seen,indexed,bad,sample);
+    }
     internal void Sync(IEnumerable<IndexRow> rows, IEnumerable<long>? dirty, long revision, CancellationToken ct)
     {
         using var tx = db.BeginTransaction();
@@ -68,19 +129,12 @@ internal sealed class ProjectIndex : IDisposable
             var id = remove.Parameters.Add("$id", SqliteType.Integer);
             foreach (var key in dirty) { ct.ThrowIfCancellationRequested(); id.Value = key; invalidated+=remove.ExecuteNonQuery(); }
         }
-        using var insert = Sql("INSERT INTO rows_data VALUES('live',$id,$uid,$cat,$name,$type,$level,$mark,$len,$area,$vol)", tx);
-        foreach (var field in new[] { "id", "uid", "cat", "name", "type", "level", "mark", "len", "area", "vol" })
-            insert.Parameters.AddWithValue("$" + field, DBNull.Value);
-        insert.Prepare();
-        foreach (var r in rows)
+        using(var insert = new Statement(db.Handle!, "INSERT INTO rows_data VALUES('live',?,?,?,?,?,?,?,?,?,?)"))
+        foreach(var r in rows)
         {
             ct.ThrowIfCancellationRequested();
-            var p = insert.Parameters;
-            p[0].Value = r.Id; p[1].Value = r.Uid; p[2].Value = r.Category; p[3].Value = r.Name;
-            p[4].Value = r.TypeId; p[5].Value = r.LevelId; p[6].Value = r.Mark;
-            p[7].Value = (object?)r.Length ?? DBNull.Value; p[8].Value = (object?)r.Area ?? DBNull.Value;
-            p[9].Value = (object?)r.Volume ?? DBNull.Value;
-            upserts+=insert.ExecuteNonQuery();
+            insert.Bind(r); insert.Run();
+            upserts++;
         }
         using var log=Sql("INSERT OR REPLACE INTO refresh_log VALUES($r,datetime('now'),$full,$up,$old);DELETE FROM refresh_log WHERE revision NOT IN (SELECT revision FROM refresh_log ORDER BY revision DESC LIMIT 32)",tx);
         log.Parameters.AddWithValue("$r",revision);log.Parameters.AddWithValue("$full",dirty==null?1:0);
@@ -101,6 +155,11 @@ internal sealed class ProjectIndex : IDisposable
         void Bind(string key, object val) => cmd.Parameters.AddWithValue("$" + key, val);
         Bind("src", q.Source);
         string where = "src=$src";
+        if(q.AfterId.HasValue)
+        {
+            if(q.Action!="query" || q.Offset!=0) throw new ArgumentException("after_id requires query without offset.");
+            where+=" AND id>$after"; Bind("after",q.AfterId.Value);
+        }
         if (q.Category.Length > 0) { where += " AND category=$cat"; Bind("cat", q.Category); }
         if (q.Search.Length > 0) { where += " AND (instr(name,$s)>0 OR instr(mark,$s)>0)"; Bind("s", q.Search); }
         if (q.LevelId.HasValue) { where += " AND level_id=$l"; Bind("l", q.LevelId.Value); }
@@ -184,7 +243,7 @@ internal sealed class ProjectIndex : IDisposable
             }
             catch { File.Delete(path); throw; }
         }
-        var rows = new List<object>();
+        var rows = new List<Dictionary<string, object?>>();
         bool more = false;
         while (reader.Read())
         {
@@ -199,21 +258,26 @@ internal sealed class ProjectIndex : IDisposable
             current_revision = current,
             other_revision = otherRev,
             stale = rev != current || otherRev.HasValue && otherRev != current,
-            next_offset = more ? (int?)(offset + limit) : null
+            next_after_id = more && q.Action=="query" ? rows[^1]["id"] : null,
+            next_offset = more && !q.AfterId.HasValue ? (int?)(offset + limit) : null
         });
     }
     // Each lazy dataset keeps only its most recent scope. Readers never publish a
     // partial rebuild. Iterator exceptions and cancellation roll back both rows and stamp.
     internal string Facts(string kind,string stamp,IEnumerable<(long Id,string Key,string Data)> source,
-        long? element,string search,int offset,int limit,CancellationToken ct)
+        long? element,string search,int offset,int limit,CancellationToken ct,JsonElement? cursor=null)
     {
+        if(cursor is JsonElement c && (offset!=0 || c.GetProperty("dataset").GetString()!=kind ||
+            c.GetProperty("stamp").GetString()!=stamp || c.GetProperty("search").GetString()!=search))
+            throw new InvalidOperationException("Dataset or revision changed. Restart facts pagination.");
         using var cmd=Sql("""
             CREATE TABLE IF NOT EXISTS fact_version(kind TEXT PRIMARY KEY, stamp TEXT);
             CREATE TABLE IF NOT EXISTS facts(kind TEXT, id INTEGER, seq INTEGER, k TEXT, data TEXT,
                 PRIMARY KEY(kind,id,seq)) WITHOUT ROWID;
             """);
         cmd.ExecuteNonQuery();
-        cmd.Parameters.AddWithValue("$k",kind);
+        var bucket=element.HasValue ? kind+"#single" : kind;
+        cmd.Parameters.AddWithValue("$k",bucket);
         cmd.CommandText="SELECT stamp FROM fact_version WHERE kind=$k";
         bool rebuilt=cmd.ExecuteScalar() as string!=stamp;
         if(rebuilt)
@@ -222,19 +286,16 @@ internal sealed class ProjectIndex : IDisposable
             cmd.Transaction=tx;
             cmd.CommandText="DELETE FROM facts WHERE kind=$k";
             cmd.ExecuteNonQuery();
-            using var insert=Sql("INSERT INTO facts VALUES($k,$id,$n,$key,$data)",tx);
-            insert.Parameters.AddWithValue("$k",kind);
-            var id=insert.Parameters.Add("$id",SqliteType.Integer);
-            var seq=insert.Parameters.Add("$n",SqliteType.Integer);
-            var key=insert.Parameters.Add("$key",SqliteType.Text);
-            var data=insert.Parameters.Add("$data",SqliteType.Text);
-            insert.Prepare();
-            long n=0;
-            foreach(var row in source)
+            using(var insert=new Statement(db.Handle!, "INSERT INTO facts VALUES(?,?,?,?,?)"))
             {
-                ct.ThrowIfCancellationRequested();
-                id.Value=row.Id;seq.Value=n++;key.Value=row.Key;data.Value=row.Data;
-                insert.ExecuteNonQuery();
+                insert.Set(1,bucket);
+                long n=0;
+                foreach(var row in source)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    insert.Set(2,row.Id); insert.Set(3,n++); insert.Set(4,row.Key); insert.Set(5,row.Data);
+                    insert.Run();
+                }
             }
             cmd.CommandText="INSERT OR REPLACE INTO fact_version VALUES($k,$s)";
             cmd.Parameters.AddWithValue("$s",stamp);
@@ -244,23 +305,50 @@ internal sealed class ProjectIndex : IDisposable
             cmd.Transaction=null;
         }
         offset=Math.Clamp(offset,0,int.MaxValue-201);limit=Math.Clamp(limit,1,200);
-        cmd.CommandText="SELECT id,k,data FROM facts WHERE kind=$k";
+        cmd.CommandText="SELECT id,k,data,seq FROM facts WHERE kind=$k";
+        if(cursor is JsonElement page)
+        {
+            cmd.CommandText+=" AND (id,seq)>($last,$seq)";
+            cmd.Parameters.AddWithValue("$last",page.GetProperty("id").GetInt64());
+            cmd.Parameters.AddWithValue("$seq",page.GetProperty("seq").GetInt64());
+        }
         if(element is long target){cmd.CommandText+=" AND id=$target";cmd.Parameters.AddWithValue("$target",target);}
         if(search.Length>0){cmd.CommandText+=" AND instr(k,$query)>0";cmd.Parameters.AddWithValue("$query",search);}
         cmd.CommandText+=$" ORDER BY id,seq LIMIT {limit+1} OFFSET {offset}";
         using var reader=cmd.ExecuteReader();
-        var rows=new List<object>();
+        using var buffer=new MemoryStream();
+        using var writer=new Utf8JsonWriter(buffer);
+        writer.WriteStartObject();
+        writer.WriteString("dataset",kind);
+        writer.WriteString("stamp",stamp);
+        writer.WriteBoolean("rebuilt",rebuilt);
+        writer.WriteStartArray("rows");
         bool more=false;
-        int bytes=0;
+        long lastId=0,lastSeq=0;
+        int count=0;
         while(reader.Read())
         {
             ct.ThrowIfCancellationRequested();
-            if(rows.Count>=limit || bytes>=24000){more=true;break;}
-            var data=reader.GetString(2);
-            bytes+=data.Length+reader.GetString(1).Length;
-            rows.Add(new { id=reader.GetInt64(0),key=reader.GetString(1),data=JsonSerializer.Deserialize<JsonElement>(data)});
+            if(count>=limit || writer.BytesCommitted+writer.BytesPending>=24000){more=true;break;}
+            lastId=reader.GetInt64(0);
+            lastSeq=reader.GetInt64(3);
+            writer.WriteStartObject();
+            writer.WriteNumber("id",lastId);
+            writer.WriteString("key",reader.GetString(1));
+            writer.WritePropertyName("data");
+            writer.WriteRawValue(reader.GetString(2));
+            writer.WriteEndObject();
+            count++;
         }
-        return JsonSerializer.Serialize(new { dataset=kind,stamp,rebuilt,rows,next_offset=more?(int?)(offset+rows.Count):null });
+        writer.WriteEndArray();
+        if(more && cursor==null)writer.WriteNumber("next_offset",offset+count);
+        else writer.WriteNull("next_offset");
+        writer.WritePropertyName("next_cursor");
+        if(more)JsonSerializer.Serialize(writer,new {dataset=kind,stamp,search,id=lastId,seq=lastSeq});
+        else writer.WriteNullValue();
+        writer.WriteEndObject();
+        writer.Flush();
+        return Encoding.UTF8.GetString(buffer.GetBuffer(),0,(int)buffer.Length);
     }
     internal string Health(long revision,int dirty,bool rebuild)
     {

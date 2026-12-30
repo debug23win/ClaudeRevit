@@ -140,6 +140,7 @@
       <ReleaseFiles Include="$(ProjectDir)ClaudeRevit.addin" />
       <ReleaseFiles Include="$(ProjectDir)..\scripts\revit-mcp-bridge.ps1" />
       <ReleaseFiles Include="$(ProjectDir)..\scripts\revit-mcp-bridge.cs" />
+      <ReleaseFiles Include="$(ProjectDir)..\scripts\opensees_beam.py" />
     </ItemGroup>
     <MakeDir Directories="$(ReleaseDir)" />
     <Copy SourceFiles="@(ReleaseFiles)" DestinationFolder="$(ReleaseDir)" />

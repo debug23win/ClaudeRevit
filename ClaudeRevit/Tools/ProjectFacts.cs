@@ -24,7 +24,7 @@ public sealed partial class ProjectData
             using var version=Document.GetDocumentVersion(doc);
             scope=$"{link.UniqueId}:{link.VersionGuid}:{version.VersionGUID}:{version.NumberOfSaves}";
         }
-        return db.Facts(kind,$"{revision}:{scope}:{element}:{q.Category}",Collect(doc,kind,q.Category,transform,element),element,q.Search,q.Offset,q.Limit,ToolContext.Current);
+        return db.Facts(kind,$"{DocumentSessions.Key(host)}:{revision}:{scope}:{element}:{q.Category}",Collect(doc,kind,q.Category,transform,element),element,q.Search,q.Offset,q.Limit,ToolContext.Current,q.Cursor);
     }
     private static IEnumerable<(long,string,string)> Collect(Document doc,string kind,string category,Transform tr,long? element)
     {

@@ -84,4 +84,32 @@ public sealed class ProjectIndexTests : IDisposable
         var csv=JsonDocument.Parse(db.Read(new("export"),1,default)).RootElement.GetProperty("csv").GetString()!;
         Assert.Contains("'=A1",File.ReadAllText(csv));
     }
+
+    [Fact]
+    public void VerifyAndSeekDetectStaleRowsAndMissingIds()
+    {
+        using var db=Open();
+        db.Sync([Row(1),Row(2),Row(4)],null,1,default);
+        Assert.Equal(0,db.Verify([Row(4),Row(1),Row(2)],default).Different);
+        Assert.Equal(2,db.Verify([Row(4,"changed"),Row(3)],default).Different);
+        var page=JsonSerializer.Deserialize<JsonElement>(db.Read(new("query",Limit:1,AfterId:1),1,default));
+        Assert.Equal(2,page.GetProperty("next_after_id").GetInt64());
+        Assert.Throws<ArgumentException>(()=>db.Read(new("aggregate",AfterId:2),1,default));
+        db.Facts("types","a",[(1,"a","{}")],null,"",0,5,default);
+        db.Facts("types","b",[(2,"b","{}")],2,"",0,5,default);
+        Assert.Contains("\"rebuilt\":false",db.Facts("types","a",[],null,"",0,5,default));
+    }
+
+    [Fact]
+    public void FactCursorKeepsRepeatedIdsAndRefusesDifferentRevisions()
+    {
+        using var db=Open();
+        var raw=db.Facts("parameters","v1",[(1,"one","{}"),(1,"two","{}"),(2,"three","{}")],null,"",0,1,default);
+        var cursor=JsonSerializer.Deserialize<JsonElement>(raw).GetProperty("next_cursor");
+        var next=db.Facts("parameters","v1",[],null,"",0,2,default,cursor);
+        Assert.Contains("two",next);
+        Assert.Contains("three",next);
+        Assert.DoesNotContain("one",next);
+        Assert.Throws<InvalidOperationException>(()=>db.Facts("parameters","v2",[],null,"",0,1,default,cursor));
+    }
 }

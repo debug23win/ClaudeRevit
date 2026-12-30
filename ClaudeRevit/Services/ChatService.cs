@@ -1454,12 +1454,12 @@ public class ChatService
                     // only for explicitly supported image-capable providers and within the inline limit.
                     if ((!alt || ((altModelForTurn ?? SettingsStore.AltModel) == "gpt-6.3-astra" &&
                         OpenAIResponses.UsesResponses(SettingsStore.AltBaseUrl))) &&
-                        name is ("export_image" or "read_attachment" or "inspect_revit_window" or "plugin_dialog" or "review_pdf") && !isError)
+                        name is ("export_image" or "read_attachment" or "inspect_revit_window" or "plugin_dialog" or "review_pdf" or "fix_drawing") && !isError)
                     {
                         try
                         {
                             using var imageResult=JsonDocument.Parse(content);
-                            if(imageResult.RootElement.TryGetProperty("image_id",out var imageId)&&ViewImageStore.Find(imageId.GetString()??"",documentKey,null) is { } image)
+                            if(imageResult.RootElement.TryGetProperty("image_id",out var imageId)&&imageId.ValueKind==JsonValueKind.String&&ViewImageStore.Find(imageId.GetString()??"",documentKey,null) is { } image)
                             {
                                 if(image.Base64.Length<=ChatBlockOrder.MaxInlineImageBase64) roundImages.Add(new ChatImageBlock("image/png",image.Base64));
                                 else roundImages.Add(new ChatTextBlock($"[Image from {name} not attached: {image.Base64.Length/1_000_000.0:0.0} MB base64 exceeds the inline limit. Re-export with a smaller pixel_size to inspect it.]"));

@@ -121,7 +121,7 @@ public class FilterElements : IRevitTool
         else
             collector = new FilteredElementCollector(doc);
 
-        var candidates = collector.OfCategory(bic).WhereElementIsNotElementType();
+        using var candidates = collector.OfCategory(bic).WhereElementIsNotElementType();
 
         ElementId? levelFilter = null;
         if (input.TryGetValue("on_level", out var lv) && lv.ValueKind == JsonValueKind.String)
@@ -133,20 +133,45 @@ public class FilterElements : IRevitTool
                 return Services.Json.Serialize(new { error = NameResolve.MissingLevel(doc, name).Message });
         }
 
-        var matched = new List<Element>();
+        bool hasAggregate=input.TryGetValue("aggregate",out var agg) && agg.ValueKind==JsonValueKind.Object;
+        var op=hasAggregate && agg.TryGetProperty("op",out var o) ? o.GetString()?.ToLowerInvariant()??"count" : "count";
+        if(op is not ("count" or "sum" or "avg" or "min" or "max"))throw new ToolInputException("Invalid aggregate.");
+        var param=hasAggregate && agg.TryGetProperty("parameter",out var p)?p.GetString():null;
+        int total=0,sampled=0,skipped=0;
+        double sum=0,min=double.PositiveInfinity,max=double.NegativeInfinity;
+        var matched=new List<Element>(limit);
+        bool simple=levelFilter==null && predicates.Count==0 && op=="count";
+        if(simple)total=candidates.GetElementCount();
         foreach (var el in candidates)
         {
+            ToolContext.ThrowIfCancelled();
+            if(simple && matched.Count>=limit) break;
             try
             {
                 if (levelFilter != null && el.LevelId != levelFilter) continue;
-                if (Matches(el, doc, predicates, matchAny)) matched.Add(el);
+                if (!Matches(el, doc, predicates, matchAny))continue;
             }
-            catch { /* skip elements that throw on a parameter read */ }
+            catch(Exception ex) when(ex is not OperationCanceledException){skipped++;continue;}
+            if(!simple)total++;
+            if(matched.Count<limit)matched.Add(el);
+            if(op=="count" || string.IsNullOrWhiteSpace(param))continue;
+            try
+            {
+                if(Resolve(el,doc,param).num is double v)
+                {
+                    sampled++; sum+=v; min=Math.Min(min,v); max=Math.Max(max,v);
+                }
+            }
+            catch(Exception ex) when(ex is not OperationCanceledException){skipped++;}
         }
-
-        object? aggregate = null;
-        if (input.TryGetValue("aggregate", out var agg) && agg.ValueKind == JsonValueKind.Object)
-            aggregate = Aggregate(matched, doc, agg);
+        object? aggregate=null;
+        if(hasAggregate)
+        {
+            if(op=="count")aggregate=new{op,value=total};
+            else if(string.IsNullOrWhiteSpace(param))aggregate=new{op,error="parameter is required for sum/avg/min/max."};
+            else if(sampled==0)aggregate=new{op,parameter=param,value=(double?)null,note="no numeric values"};
+            else aggregate=new{op,parameter=param,sampled,value=Math.Round(op switch{"min"=>min,"max"=>max,"avg"=>sum/sampled,_=>sum},3)};
+        }
 
         var listed = matched.Take(limit).Select(e => new
         {
@@ -160,9 +185,9 @@ public class FilterElements : IRevitTool
         {
             category,
             match = matchAny ? "any" : "all",
-            total_matched = matched.Count,
+            total_matched = total, skipped,
             listed = listed.Count,
-            truncated = matched.Count > listed.Count,
+            truncated = total > listed.Count,
             aggregate,
             elements = listed
         });
@@ -315,30 +340,5 @@ public class FilterElements : IRevitTool
         if (v.ValueKind == JsonValueKind.String &&
             double.TryParse(v.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out d)) return true;
         d = 0; return false;
-    }
-
-    private static object Aggregate(List<Element> matched, Document doc, JsonElement agg)
-    {
-        var op = (agg.TryGetProperty("op", out var o) ? o.GetString() : "count")?.ToLowerInvariant() ?? "count";
-        if (op == "count") return new { op, value = matched.Count };
-
-        var param = agg.TryGetProperty("parameter", out var pr) ? pr.GetString() : null;
-        if (string.IsNullOrWhiteSpace(param))
-            return new { op, error = "parameter is required for sum/avg/min/max." };
-
-        var vals = matched
-            .Select(e => { try { return Resolve(e, doc, param!).num; } catch { return null; } })
-            .Where(x => x.HasValue).Select(x => x!.Value).ToList();
-        if (vals.Count == 0) return new { op, parameter = param, value = (double?)null, note = "no numeric values" };
-
-        double result = op switch
-        {
-            "sum" => vals.Sum(),
-            "avg" => vals.Average(),
-            "min" => vals.Min(),
-            "max" => vals.Max(),
-            _ => double.NaN
-        };
-        return new { op, parameter = param, value = Math.Round(result, 3), sampled = vals.Count };
     }
 }

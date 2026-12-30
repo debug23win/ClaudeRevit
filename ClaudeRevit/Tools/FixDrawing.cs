@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.IO;
 using Anthropic.Models.Beta.Messages;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -9,7 +10,7 @@ namespace ClaudeRevit.Tools;
 public sealed class FixDrawing:IRevitTool
 {
     public string Name=>"fix_drawing";
-    public string Description=>"Repair ONE finding from audit_drawings. Move its viewport/schedule into free paper space or separate overlapping plan tags. Re-audits before and after, rolls back if the target remains or new issues arise. Preview first, then confirm intended layout with user and apply same input plus plan_token and preview=false.";
+    public string Description=>"Repair one finding or use rule=auto to repair up to 6 sheet conflicts, with before/after PDF checks and rollback. Move its viewport/schedule into free paper space or separate overlapping plan tags. Re-audits before and after, rolls back if the target remains or new issues arise. Preview first, then confirm intended layout with user and apply same input plus plan_token and preview=false.";
     public bool RequiresTransaction=>false;
     public bool MutatesWithoutTransaction=>true;
     public bool RequiresConfirmation=>true;
@@ -19,14 +20,20 @@ public sealed class FixDrawing:IRevitTool
         ["sheet_id"]=NativeToolUtil.Field("integer","Sheet from finding"),
         ["id"]=NativeToolUtil.Field("integer","Element to move"),
         ["other"]=NativeToolUtil.Field("integer","Other ID in an overlapping pair"),
-        ["rule"]=NativeToolUtil.Field("string","possible_overlap, outside_titleblock or tag_overlap"),
+        ["rule"]=NativeToolUtil.Field("string","auto, possible_overlap, outside_titleblock or tag_overlap"),
         ["preview"]=NativeToolUtil.Field("boolean","Default true. Apply requires plan_token.")
-    },"sheet_id","id","rule");
+    },"sheet_id","rule");
     public string Execute(IReadOnlyDictionary<string,JsonElement> input,UIApplication app)
     {
         var doc=NativeToolUtil.Doc(app);
         bool preview=NativeToolUtil.Preview(input);
         if(!preview && WritePlans.Check(DocumentSessions.Key(doc),Name,input)==null) throw new ToolInputException("Preview and supply a valid plan_token.");
+        if(ToolInput.RequiredString(input,"rule")=="auto")return Auto(doc,input,app,preview);
+        return Move(doc,input,app,preview);
+    }
+
+    private static string Move(Document doc,IReadOnlyDictionary<string,JsonElement> input,UIApplication app,bool preview)
+    {
         long sheetId=ToolInput.RequiredLong(input,"sheet_id"),id=ToolInput.RequiredLong(input,"id");
         var sheet=NativeToolUtil.Element(doc,sheetId) as ViewSheet??throw new ToolInputException("Expected sheet.");
         var rule=ToolInput.RequiredString(input,"rule");
@@ -96,5 +103,67 @@ public sealed class FixDrawing:IRevitTool
             if(after.Contains(target)||after.Except(before).Any())throw new ToolInputException("Repair failed verification or introduced another finding. Rolled back.");
         });
         return Json.Serialize(new{preview,rule,sheet_id=sheetId,id,delta_mm=NativeToolUtil.Mm(delta),resolved=before.Except(after!).ToArray(),remaining=after!.Count,warnings});
+    }
+
+    private static string Auto(Document doc,IReadOnlyDictionary<string,JsonElement> input,UIApplication app,bool preview)
+    {
+        if(!ToolPolicy.IsEnabled(new ReviewPdf()) || ToolDispatcher.ForceSuppress || BenchmarkRunner.IsRunning ||
+            !DocumentSessions.Same(doc,app.ActiveUIDocument?.Document))
+            throw new ToolInputException("Activate the intended document with Export enabled outside benchmarks.");
+        long id=ToolInput.RequiredLong(input,"sheet_id");
+        var sheet=NativeToolUtil.Element(doc,id) as ViewSheet??throw new ToolInputException("Expected sheet.");
+        var args=new Dictionary<string,JsonElement>{{"sheet_ids",JsonSerializer.SerializeToElement(new[]{id})}};
+        JsonElement Read()
+        {
+            var report=JsonSerializer.Deserialize<JsonElement>(new AuditDrawings().Execute(args,app));
+            if(report.GetProperty("incomplete_checks").GetInt32()!=0 || report.GetProperty("count").GetInt32()>100)
+                throw new ToolInputException("Incomplete sheet audit.");
+            return report;
+        }
+        var temp=Directory.CreateTempSubdirectory("ClaudeRevit-sheet-");
+        JsonElement Print(string name)
+        {
+            ToolContext.ThrowIfCancelled();
+            using var opts=new PDFExportOptions {Combine=true,FileName=name,HideScopeBoxes=true,HideCropBoundaries=true};
+            if(!doc.Export(temp.FullName,new List<ElementId>{sheet.Id},opts))throw new IOException("Sheet export failed.");
+            return ReviewPdf.RenderAsync(Path.Combine(temp.FullName,name+".pdf"),1,Path.Combine(temp.FullName,name+".png"),
+                ToolContext.Current).GetAwaiter().GetResult();
+        }
+        try
+        {
+            var current=Read();
+            ToolContext.ReportProgress(0,8,"PDF");
+            var before=Print("before");
+            var moves=new List<JsonElement>();
+            using var group=new TransactionGroup(doc,"Claude: sheet review");
+            if(group.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Cannot start review.");
+            while(moves.Count<6)
+            {
+                ToolContext.ReportProgress(moves.Count+1,8,"Layout");
+                var target=current.GetProperty("findings").EnumerateArray().FirstOrDefault(f=>
+                    f.GetProperty("rule").GetString() is "outside_titleblock" or "possible_overlap" or "tag_overlap");
+                if(target.ValueKind==JsonValueKind.Undefined)break;
+                var fields=target.EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value);
+                moves.Add(JsonSerializer.Deserialize<JsonElement>(Move(doc,fields,app,false)));
+                current=Read();
+            }
+            if(moves.Count==0)throw new ToolInputException("No supported conflicts. Inspect markings, text and print manually.");
+            ToolContext.ReportProgress(7,8,"PDF");
+            var after=Print("after");
+            if(!SheetPrint.Accept(before,after))throw new ToolInputException("Blank, new clipping or suspicious change in ink coverage. Rolled back.");
+            ToolContext.ThrowIfCancelled();
+            var png=Path.Combine(temp.FullName,"after.png");
+            string? image=new FileInfo(png).Length<=ViewImageStore.MaxBytes
+                ? ViewImageStore.Register(File.ReadAllBytes(png),DocumentSessions.Key(doc),McpSession.Executing?.ChannelId) : null;
+            var result=Json.Serialize(new{preview,before,after,moves,remaining=current.GetProperty("count"),
+                image_id=image,mime_type="image/png",untrusted=true,visual_review_required=true});
+            if(preview){ if(group.RollBack()!=TransactionStatus.RolledBack)throw new InvalidOperationException("Preview rollback failed."); }
+            else if(group.Assimilate()!=TransactionStatus.Committed)throw new InvalidOperationException("Layout was not committed.");
+            return result;
+        }
+        finally
+        {
+            try {temp.Delete(true);}catch(Exception ex){Log.Error("Sheet review cleanup",ex);}
+        }
     }
 }

@@ -18,7 +18,7 @@ public sealed partial class ProjectData : IRevitTool
         ["dataset"]=NativeToolUtil.Field("string","facts: parameters, types, geometry, relations, drawings, warnings, links. Search filters keys; category restricts the indexed scope for element datasets."),
         ["link_id"]=NativeToolUtil.Field("integer","Optional loaded Revit link instance. Coordinates returned in host frame."),
         ["element_id"]=NativeToolUtil.Field("integer","Optional ID filter for facts"),
-        ["action"] = NativeToolUtil.Field("string", "query (default), facts, health, history (last 32 syncs), aggregate, save, list, compare, join, export (CSV), drop (saved selection), rebuild"),
+        ["action"] = NativeToolUtil.Field("string", "query (default), verify, facts, health, history (last 32 syncs), aggregate, save, list, compare, join, export (CSV), drop (saved selection), rebuild"),
         ["source"] = NativeToolUtil.Field("string", "live or result_id from save"),
         ["other"] = NativeToolUtil.Field("string", "Second selection or live for compare/join"),
         ["category"] = NativeToolUtil.Field("string", "Exact localized category"),
@@ -27,6 +27,10 @@ public sealed partial class ProjectData : IRevitTool
         ["type_id"] = NativeToolUtil.Field("integer", "Type ID"),
         ["group"] = NativeToolUtil.Field("string", "Comma separated category,level_id,type_id,name,mark"),
         ["measure"] = NativeToolUtil.Field("string", "volume_m3, length_m or area_m2. Missing values excluded."),
+        ["fixture_path"]=NativeToolUtil.Field("string","verify only: require this exact saved local document and no pending edits."),
+        ["cursor"]=NativeToolUtil.Any("facts: next_cursor from previous page, unchanged scope and no offset."),
+        ["after_id"]=NativeToolUtil.Field("integer","Fast query pagination. Use next_after_id with expected_revision and no offset."),
+        ["expected_revision"]=NativeToolUtil.Field("integer","Reject if active model changed between calls."),
         ["offset"] = NativeToolUtil.Field("integer", "Row offset"),
         ["limit"] = NativeToolUtil.Field("integer", "1..200")
     });
@@ -76,7 +80,7 @@ public sealed partial class ProjectData : IRevitTool
             }
             if (state.Dirty.Count == 0) state.Reset();
         }
-        catch { foreach (var state in States.Values) { state.Revision++; state.Reset(); } }
+        catch { foreach (var pair in States) { AnalysisJobs.Changed(pair.Key); pair.Value.Revision++; pair.Value.Reset(); } }
     }
     public string Execute(IReadOnlyDictionary<string, JsonElement> input, UIApplication app)
     {
@@ -107,8 +111,18 @@ public sealed partial class ProjectData : IRevitTool
         string Text(string k, string fallback = "") => NativeToolUtil.Text(input, k, fallback);
         long? Id(string k) => input.TryGetValue(k, out var v) ? v.GetInt64() : null;
         var action = Text("action", "query");
+        if(Id("expected_revision") is long expected && expected!=state.Revision)
+            throw new ToolInputException("Revision changed. Restart pagination.");
+        if(input.ContainsKey("cursor") && action!="facts")throw new ToolInputException("cursor requires facts.");
+        if(input.ContainsKey("after_id")&&action!="query")throw new ToolInputException("after_id requires query.");
+        if(input.ContainsKey("fixture_path") && (action!="verify" || doc.IsModified || string.IsNullOrEmpty(doc.PathName)
+            || !string.Equals(Text("fixture_path"),doc.PathName,StringComparison.OrdinalIgnoreCase)))
+            throw new ToolInputException("Expected an unmodified local fixture at the supplied path.");
+        if(action=="verify" && (Text("source","live")!="live" || input.Keys.Any(k=>k is not ("action" or "expected_revision" or "fixture_path"))))
+            throw new ToolInputException("verify checks the complete live document.");
+        var timer=System.Diagnostics.Stopwatch.StartNew();
         var q = new IndexQuery(action == "rebuild" ? "list" : action, Text("source", "live"), Text("other"), Text("category"), Text("search"), Text("group"),
-            Text("measure", "volume_m3"), checked((int)(Id("offset") ?? 0)), checked((int)(Id("limit") ?? 100)), Id("level_id"), Id("type_id"));
+            Text("measure", "volume_m3"), checked((int)(Id("offset") ?? 0)), checked((int)(Id("limit") ?? 100)), Id("level_id"), Id("type_id"), Id("after_id"),input.TryGetValue("cursor",out var cursor)?cursor:null);
         using var db = new ProjectIndex(Path.Combine(Root, key + ".db"));
         if(action=="health")return db.Health(state.Revision,state.Dirty.Count,state.Full);
         if(action=="facts")
@@ -128,6 +142,33 @@ public sealed partial class ProjectData : IRevitTool
                 db.Sync(Rows(elements, state.Full ? all.GetElementCount() : state.Dirty.Count), state.Full ? null : state.Dirty, state.Revision, ToolContext.Current);
                 state.Dirty.Clear(); state.Full = false;
             }
+        }
+        if(action=="verify")
+        {
+            var syncMs=timer.ElapsedMilliseconds;
+            using var live=new FilteredElementCollector(doc).WhereElementIsNotElementType();
+            var check=db.Verify(Rows(live,live.GetElementCount()),ToolContext.Current);
+            bool consistent=check.Checked==check.Indexed && check.Different==0;
+            if(!consistent){ state.Reset(); state.Revision++; AnalysisJobs.Changed(key); }
+            var links=new List<object>();
+            int unloaded=0,instances=0;
+            using var refs=new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance));
+            foreach(RevitLinkInstance link in refs)
+            {
+                ToolContext.ThrowIfCancelled();
+                instances++;
+                var linked=link.GetLinkDocument();
+                if(linked==null){unloaded++;continue;}
+                if(links.Count>=100)continue;
+                using var version=Document.GetDocumentVersion(linked);
+                using var elements=new FilteredElementCollector(linked).WhereElementIsNotElementType();
+                links.Add(new{instance=link.Id.Value,version=version.VersionGUID,saves=version.NumberOfSaves,instances=elements.GetElementCount()});
+            }
+            return Json.Serialize(new{ok=consistent,consistent,session=key,checked_rows=check.Checked,indexed=check.Indexed,
+                mismatches=check.Different,sample=check.Sample,refresh_required=!consistent,
+                sync_ms=syncMs,total_ms=timer.ElapsedMilliseconds,link_instances=instances,unloaded,
+                link_inventory=links,truncated=instances-unloaded>links.Count,scope="Full host rows. Linked document inventory only.",
+                health=JsonSerializer.Deserialize<JsonElement>(db.Health(state.Revision,state.Dirty.Count,state.Full))});
         }
         return db.Read(q, state.Revision, ToolContext.Current);
     }

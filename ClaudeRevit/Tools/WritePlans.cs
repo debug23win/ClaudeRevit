@@ -27,7 +27,7 @@ internal static class WritePlans
         foreach(var pair in Plans)
             if(pair.Value.DocumentKey==key)Plans.TryRemove(pair.Key,out _);
     }
-    private static long Version(string documentKey) => Versions.GetValueOrDefault(documentKey);
+    internal static long Version(string documentKey) => Versions.GetValueOrDefault(documentKey);
 
     public static string InputHash(IReadOnlyDictionary<string, JsonElement> input)
     {

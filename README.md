@@ -4,7 +4,13 @@
 
 Chat pane and MCP server for **Autodesk Revit 2025, 2026 and 2027** on Windows. Inspect the live model, build elements, check clashes, prepare schedules and issue drawings. Connect Codex or Claude Code via MCP, or choose an API provider. Available commands depend on Revit version, installed extensions and enabled tool groups.
 
-## What's in 4.0
+## What's new in 4.1
+
+Check the SQLite index against live model rows, preview layout repairs with PDF checks, recover interrupted read-only jobs, cross-check a simply supported beam with OpenSeesPy and compare MCP category queries.
+
+[Performance and verification guide (RU)](docs/verification.ru.md) · [Release notes (RU)](docs/releases/v4.1.0.md)
+
+## Workflows
 
 | Task | Guide |
 |---|---|

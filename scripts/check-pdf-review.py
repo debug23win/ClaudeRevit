@@ -26,5 +26,6 @@ with tempfile.TemporaryDirectory() as folder:
         out = src.with_suffix(f'.{page}.png')
         metrics = json.loads(subprocess.check_output([renderer, src, str(page), out], timeout=45))
         assert metrics['pages']==2 and metrics['possible_blank']==(page==2), metrics
+        assert len(metrics['ink_tiles_12x12']) == 144 and metrics['edge_mask']==0 and (sum(metrics['ink_tiles_12x12'])>0)==(page==1)
         assert out.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
         print(metrics)

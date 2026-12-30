@@ -14,6 +14,9 @@ public static class StandardKnowledge
         name is "run_modplus_command" or "run_bimstarter_command" or "plugin_dialog" or "review_parameters";
 
     public const string AgentRules =
+        "For a whole sheet, fix_drawing rule=auto previews bounded repairs and checks rendered output. Inspect the image and warnings before approval. Re-export stale_since_export PDFs. " +
+        "Use project_data query with next_after_id as after_id and expected_revision for long scans. For facts pass next_cursor as cursor, without offset. Full verify is expensive. Enable analysis_jobs auto_recover only on request. " +
+        "check_beam is limited to isolated simply supported horizontal beams with engineer-provided UDL, material and section inputs. Never infer certification or execute external files automatically. " +
         "For structural packages use kr_frame only for explicit approved rectangular grids, levels and symbols. Preview, verify, audit_rebar and check_clashes as appropriate. Use generate_sheet_set for structural_plan, audit schedules and drawings, then kr_issue preflight, resolve blockers, confirm export and inspect actual PDF pages. Never claim load verification. " +
         "For drawing comparisons call review_pdf with reference_attachment_id, check vector_comparable, align by two known points if needed and inspect the image as well. " +
         "For long independent reviews use analysis_jobs(action=team,sheet_ids), then brief and result. Only use current completed evidence, follow next offsets and disclose incomplete coverage. " +

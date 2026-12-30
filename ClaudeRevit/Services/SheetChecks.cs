@@ -37,3 +37,17 @@ internal static class SheetPacking
         return null;
     }
 }
+
+internal static class SheetPrint
+{
+    internal static bool Accept(System.Text.Json.JsonElement before,System.Text.Json.JsonElement after)
+    {
+        var ink=before.GetProperty("ink_fraction").GetDouble();
+        var final=after.GetProperty("ink_fraction").GetDouble();
+        return !before.GetProperty("possible_blank").GetBoolean() && !after.GetProperty("possible_blank").GetBoolean()
+            && after.GetProperty("pages").GetInt32()==1 && before.GetProperty("pages").GetInt32()==1
+            && final>=ink*.85 && final<=ink*1.2
+            && after.GetProperty("edge_pixels").GetInt32()<=before.GetProperty("edge_pixels").GetInt32()
+            && (after.GetProperty("edge_mask").GetInt32() & ~before.GetProperty("edge_mask").GetInt32())==0;
+    }
+}

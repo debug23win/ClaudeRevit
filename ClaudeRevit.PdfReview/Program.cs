@@ -19,19 +19,22 @@ try
     var decoder=await BitmapDecoder.CreateAsync(stream);
     var pixels=(await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Ignore,new BitmapTransform(),
         ExifOrientationMode.IgnoreExifOrientation,ColorManagementMode.DoNotColorManage)).DetachPixelData();
-    int dark=0,edge=0;
+    int dark=0,edge=0,mask=0;
+    int[] tiles=new int[12*12];
     for(int i=0;i<pixels.Length;i+=4)
     {
         if(Math.Min(pixels[i],Math.Min(pixels[i+1],pixels[i+2]))>=225) continue;
         dark++;
         int x=(i/4)%(int)w,y=(i/4)/(int)w;
-        if(x<2||y<2||x>=w-2||y>=h-2) edge++;
+        tiles[12*(y*12/(int)h)+x*12/(int)w]++;
+        int sides=(x<2?1:0)|(y<2?2:0)|(x>=w-2?4:0)|(y>=h-2?8:0);
+        if(sides!=0){edge++;mask|=sides;}
     }
     stream.Seek(0);
     using(var file=new FileStream(args[2],FileMode.CreateNew,FileAccess.Write))
         await stream.AsStreamForRead().CopyToAsync(file);
     Console.WriteLine(JsonSerializer.Serialize(new {pages=pdf.PageCount,width=w,height=h,ink_fraction=(double)dark/(w*h),
-        possible_blank=dark<30,possible_clipping=edge>10}));
+        edge_pixels=edge,edge_mask=mask,ink_tiles_12x12=tiles,possible_blank=dark<30,possible_clipping=edge>10}));
     return 0;
 }
 catch(Exception e){ Console.Error.WriteLine(e.Message); return 1; }

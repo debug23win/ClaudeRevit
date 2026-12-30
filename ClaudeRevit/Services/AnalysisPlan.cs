@@ -40,6 +40,15 @@ internal static class AnalysisPlan
         return JsonSerializer.SerializeToElement(steps);
     }
 
+    internal static AnalysisStep[] Split(AnalysisStep step)
+    {
+        if(step.Tool!="audit_drawings" || !step.Arguments.TryGetValue("sheet_ids",out var ids)
+            || ids.ValueKind!=JsonValueKind.Array || ids.GetArrayLength() is <2 or >50
+            || step.Arguments.Keys.Any(k=>k is "offset" or "limit" or "finding_offset"))return [];
+        return ids.EnumerateArray().Chunk((ids.GetArrayLength()+1)/2)
+            .Select(group=>new AnalysisStep(step.Tool,new(step.Arguments){["sheet_ids"]=JsonSerializer.SerializeToElement(group)})).ToArray();
+    }
+
     internal static string Specialist(AnalysisStep step) => step.Tool switch
     {
         "audit_drawings" or "find_tag_overlaps" => "drawing",
@@ -52,6 +61,8 @@ internal static class AnalysisPlan
     {
         int? Number(string name) => result.TryGetProperty(name,out var n) && n.ValueKind==JsonValueKind.Number && n.TryGetInt32(out var v) ? v : null;
         return new { step=index, specialist=Specialist(step), tool=step.Tool,
+            sheets=step.Arguments.TryGetValue("sheet_ids",out var ids) && ids.ValueKind==JsonValueKind.Array
+                ? ids.EnumerateArray().Take(50).Select(i=>i.GetInt64()).ToArray() : null,
             findings=Number("count"), incomplete=Number("incomplete_checks"),
             rows=result.TryGetProperty("rows",out var rows)&&rows.ValueKind==JsonValueKind.Array ? (int?)rows.GetArrayLength() : null,
             next_offset=Number("next_offset"), next_finding_offset=Number("next_finding_offset") };

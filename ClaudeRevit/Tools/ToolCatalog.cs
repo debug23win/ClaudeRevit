@@ -23,6 +23,7 @@ public static class ToolCatalog
     public static string CategoryOf(IRevitTool tool)
     {
         var n = tool.GetType().Name;
+        if(n is "CheckBeam")return "Structural analysis";
         if(n is "AuditDrawings" or "FixDrawing") return "Documentation";
         if(n is "ReviewPdf" or "KrIssue") return "Export";
         if(n is "ReviewParameters" or "KrFrame") return "Modeling";
