@@ -24,6 +24,7 @@ internal static class WritePlans
     internal static void Close(string key)
     {
         Versions.TryRemove(key,out _);
+        DrawingCheckpoint.Close(key);
         foreach(var pair in Plans)
             if(pair.Value.DocumentKey==key)Plans.TryRemove(pair.Key,out _);
     }
