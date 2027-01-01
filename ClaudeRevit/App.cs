@@ -271,6 +271,8 @@ public class App : IExternalApplication
             ToolRegistry.Instance.Register(new InspectStructuralCapabilities());
             ToolRegistry.Instance.Register(new PlanTrussLayout());
             ToolRegistry.Instance.Register(new UpsertConnectionNode());
+            ToolRegistry.Instance.Register(new FrameExchange());
+            ToolRegistry.Instance.Register(new SpatialStructure());
             ToolRegistry.Instance.Register(new ProjectDashboard());
             ToolRegistry.Instance.Register(new AutoDetailView());
             ToolRegistry.Instance.Register(new StructuralJoint());
