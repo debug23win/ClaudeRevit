@@ -521,7 +521,7 @@ public partial class ChatPaneView : UserControl, IDisposable
             e.Handled = true;
             _ = SendAsync();
         }
-        else if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control)
+        else if ((e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control) || (e.Key == Key.Insert && Keyboard.Modifiers == ModifierKeys.Shift))
             e.Handled = TryPasteAttachment();
     }
 
@@ -530,7 +530,7 @@ public partial class ChatPaneView : UserControl, IDisposable
         if (e.Command != ApplicationCommands.Paste) return;
         try
         {
-            if (Clipboard.ContainsImage() || Clipboard.ContainsData("PNG") || Clipboard.ContainsFileDropList())
+            if (Clipboard.ContainsImage() || Clipboard.ContainsData("PNG") || Clipboard.ContainsData("image/png") || Clipboard.ContainsData(DataFormats.Dib) || Clipboard.ContainsFileDropList())
                 e.CanExecute = e.Handled = true;
         }
         catch (System.Runtime.InteropServices.ExternalException) { /* clipboard temporarily locked */ }
@@ -541,30 +541,80 @@ public partial class ChatPaneView : UserControl, IDisposable
         if (e.Command == ApplicationCommands.Paste) e.Handled = TryPasteAttachment();
     }
 
+    private void CopyResponse_Click(object sender,RoutedEventArgs e)
+    {
+        if(sender is not Button { DataContext: ChatMessage message })return;
+        try
+        {
+            Clipboard.SetDataObject(message.Text,true);
+            StatusText.Text=L("Response copied","Ответ скопирован");
+        }
+        catch(Exception ex){StatusText.Text=ex.Message;}
+    }
+
+    private void PasteImage_Click(object sender,RoutedEventArgs e)
+    {
+        if(!TryPasteAttachment())StatusText.Text=L("No image or files on clipboard","В буфере нет изображения или файлов");
+        InputBox.Focus();
+    }
+
+    internal static BitmapSource? DecodeClipboardImage(IDataObject data)
+    {
+        foreach(var format in new[]{"PNG","image/png","image/jpeg","JFIF","DeviceIndependentBitmap","Format17"})
+        {
+            try
+            {
+                if(!data.GetDataPresent(format,false))continue;
+                var value=data.GetData(format,false);
+                if(value is BitmapSource image)return image;
+                using var input=value switch{byte[] bytes=>new MemoryStream(bytes,false),Stream s=>s,_=>null};
+                if(input==null||!input.CanSeek||input.Length<8||input.Length>AttachmentStore.MaxFileBytes)continue;
+                input.Position=0;
+                using var bitmap=new MemoryStream();
+                if(format is "DeviceIndependentBitmap" or "Format17")
+                {
+                    // CF_DIB and CF_DIBV5 omit the 14 byte BMP file header.
+                    using var reader=new BinaryReader(input,System.Text.Encoding.UTF8,true);
+                    int header=reader.ReadInt32();
+                    if(header is not (40 or 52 or 56 or 108 or 124)||input.Length<header)continue;
+                    input.Position=14;
+                    int bits=reader.ReadUInt16(), compression=reader.ReadInt32();
+                    input.Position=32;
+                    int colors=reader.ReadInt32();
+                    if(colors<0||colors>65536)continue;
+                    if(bits<=8&&colors==0)colors=1<<bits;
+                    int offset=14+header+4*colors+(header==40&&compression==3?12:0);
+                    using var writer=new BinaryWriter(bitmap,System.Text.Encoding.UTF8,true);
+                    writer.Write((ushort)0x4d42);writer.Write((int)input.Length+14);writer.Write(0);writer.Write(offset);
+                    input.Position=0;input.CopyTo(bitmap);bitmap.Position=0;
+                }
+                var frame=BitmapDecoder.Create(bitmap.Length==0?input:bitmap,BitmapCreateOptions.IgnoreColorProfile,BitmapCacheOption.OnLoad).Frames[0];
+                frame.Freeze();
+                return frame;
+            }
+            catch(Exception ex) when(ex is IOException or FormatException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.ExternalException)
+            { /* Some applications expose both a malformed PNG and a working DIB. */ }
+        }
+        return data.GetData(DataFormats.Bitmap,true) as BitmapSource;
+    }
+
     private bool TryPasteAttachment()
     {
         try
         {
-            if (Clipboard.ContainsFileDropList())
+            var data=Clipboard.GetDataObject();
+            if(data==null)return false;
+            if(data.GetData(DataFormats.FileDrop,false) is string[] paths&&paths.Length>0)
             {
-                _ = AttachFilesAsync(Clipboard.GetFileDropList().Cast<string>());
+                _=AttachFilesAsync(paths);
                 return true;
             }
-            BitmapSource? source = null;
-            if (Clipboard.ContainsData("PNG") && Clipboard.GetData("PNG") is Stream png)
-            {
-                using (png)
-                {
-                    if (png.CanSeek) png.Position = 0;
-                    source = new PngBitmapDecoder(png, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
-                }
-            }
-            source ??= Clipboard.GetImage();
-            if (source == null) return false; // allow ordinary WPF text paste
-            _ = AttachBitmapAsync(source, null);
+            var source=DecodeClipboardImage(data)??Clipboard.GetImage();
+            if(source==null)return false;
+            _=AttachBitmapAsync(source,null);
             return true;
         }
-        catch (Exception ex) { StatusText.Text = ex.Message; return true; }
+        catch(Exception ex){StatusText.Text=ex.Message;return true;}
     }
 
     private async Task AttachBitmapAsync(BitmapSource source, string? root)
@@ -1034,7 +1084,15 @@ public partial class ChatPaneView : UserControl, IDisposable
         // touching StatusText directly would throw. Fire-and-forget on purpose — a status line is
         // not worth making the loop wait for the dispatcher.
         var cancellation = new CancellationTokenSource(); session.Cancellation = cancellation;
+        var firstReplyIndex=messages.Count;
         session.Clock.Restart();
+        void TrackReply(object? sender,NotifyCollectionChangedEventArgs change)
+        {
+            if(change.NewItems==null)return;
+            foreach(ChatMessage item in change.NewItems)
+                if(item.Role=="assistant")item.ElapsedMs=session.Clock.ElapsedMilliseconds;
+        }
+        messages.CollectionChanged+=TrackReply;
         session.LastSignal = session.PhaseStart = TimeSpan.Zero;
         session.Step = 0; session.Phase = "";
         _pulse.Start();
@@ -1075,6 +1133,9 @@ public partial class ChatPaneView : UserControl, IDisposable
         finally
         {
             session.Clock.Stop();
+            messages.CollectionChanged-=TrackReply;
+            var reply=messages.Skip(firstReplyIndex).LastOrDefault(m=>m.Role=="assistant");
+            if(reply!=null)reply.ElapsedMs=session.Clock.ElapsedMilliseconds;
             session.Cancellation = null;
             service.OnRound = null; service.OnStatus = null;
             Progress(session, outcome);

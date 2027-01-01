@@ -20,7 +20,7 @@ public static class HistoryStore
             Directory.CreateDirectory(dir);
             var dto = new FileDto(
                 2,
-                uiMessages.Select(m => new UiMessageDto(m.Role, m.ToolName, m.Text, m.IsError, m.AssistantName, m.Attachments)).ToList(),
+                uiMessages.Select(m => new UiMessageDto(m.Role, m.ToolName, m.Text, m.IsError, m.AssistantName, m.Attachments, m.ElapsedMs)).ToList(),
                 apiHistory.Select(ToDto).ToList());
             // Write beside the file and swap it in, rather than over it. A crash or a full disk
             // halfway through an in-place write leaves a truncated JSON file, and the next start
@@ -42,6 +42,7 @@ public static class HistoryStore
             Text = d.Text,
             IsError = d.IsError,
             Attachments = d.Attachments ?? Array.Empty<ChatAttachment>(),
+            ElapsedMs = d.ElapsedMs,
             AssistantName = d.AssistantName ?? "Assistant"
         }).ToList();
     }
@@ -165,7 +166,7 @@ public static class HistoryStore
     }
 
     private sealed record FileDto(int Version, List<UiMessageDto> Ui, List<ApiMessageDto> Api);
-    private sealed record UiMessageDto(string Role, string? ToolName, string Text, bool IsError, string? AssistantName = null, IReadOnlyList<ChatAttachment>? Attachments = null);
+    private sealed record UiMessageDto(string Role, string? ToolName, string Text, bool IsError, string? AssistantName = null, IReadOnlyList<ChatAttachment>? Attachments = null, long? ElapsedMs = null);
     private sealed record ApiMessageDto(string Role, List<BlockDto> Blocks);
     private sealed record BlockDto(
         string Type, string? Text, string? Id, string? Name,

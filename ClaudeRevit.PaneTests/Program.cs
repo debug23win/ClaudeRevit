@@ -121,6 +121,19 @@ internal static class Program
                 var sourceImage = new RenderTargetBitmap(2000, 1000, 96, 96, PixelFormats.Pbgra32); sourceImage.Render(visual);
                 var draft = (TextBox)pane.FindName("InputBox");
                 var draftBefore = draft.Text;
+                using(var memory=new MemoryStream())
+                {
+                    var png=new PngBitmapEncoder();
+                    png.Frames.Add(BitmapFrame.Create(sourceImage));png.Save(memory);
+                    var data=new System.Windows.DataObject();
+                    data.SetData("image/png",memory.ToArray(),false);
+                    Check(ChatPaneView.DecodeClipboardImage(data)?.PixelWidth==2000,"Clipboard PNG byte data failed");
+                    var bmp=new BmpBitmapEncoder();bmp.Frames.Add(BitmapFrame.Create(sourceImage));
+                    memory.SetLength(0);bmp.Save(memory);
+                    var dib=new System.Windows.DataObject();
+                    dib.SetData("DeviceIndependentBitmap",memory.ToArray()[14..],false);
+                    Check(ChatPaneView.DecodeClipboardImage(dib)?.PixelHeight==1000,"Clipboard DIB failed");
+                }
                 await (Task)typeof(ChatPaneView).GetMethod("AttachBitmapAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .Invoke(pane, new object[] { sourceImage, attachmentRoot })!;
                 var staged = (System.Collections.ObjectModel.ObservableCollection<ChatAttachment>)((ItemsControl)pane.FindName("AttachmentList")).ItemsSource;

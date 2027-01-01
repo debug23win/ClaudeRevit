@@ -252,6 +252,7 @@ public class App : IExternalApplication
             application.ControlledApplication.DocumentChanged += ProjectData.Changed;
             DocumentSessions.Closed += ProjectData.Close;
             DocumentSessions.Closed += WritePlans.Close;
+            DocumentSessions.Closed += SteelCatalog.Close;
             // Self-extension: create/remove persistent custom tools loaded from disk.
             ToolRegistry.Instance.Register(new SaveTool());
             ToolRegistry.Instance.Register(new DeleteTool());
@@ -332,6 +333,8 @@ public class App : IExternalApplication
             ToolRegistry.Instance.Register(new CreateFabricArea());
             ToolRegistry.Instance.Register(new CreateFabricSheet());
             ToolRegistry.Instance.Register(new GetSteelConnections());
+            ToolRegistry.Instance.Register(new LoadSteelProfiles());
+            ToolRegistry.Instance.Register(new LoadSteelConnections());
             ToolRegistry.Instance.Register(new SetSteelConnection());
             ToolRegistry.Instance.Register(new SteelSolidCuts());
             ToolRegistry.Instance.Register(new AddSteelFabricationInfo());
@@ -511,6 +514,7 @@ public class App : IExternalApplication
         application.ControlledApplication.DocumentChanged -= ProjectData.Changed;
         DocumentSessions.Closed -= ProjectData.Close;
         DocumentSessions.Closed -= WritePlans.Close;
+        DocumentSessions.Closed -= SteelCatalog.Close;
         DocumentSessions.Closed -= AnalysisJobs.Close;
         DocumentSessions.Changed -= AnalysisJobs.Recover;
         AnalysisJobs.Shutdown();

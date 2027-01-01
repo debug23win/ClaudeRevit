@@ -20,10 +20,16 @@ public class ChatMessage : INotifyPropertyChanged
     public static string AssistantLabel = "Claude";
     public string AssistantName { get; init; } = AssistantLabel;
 
+    private long? _elapsedMs;
+    public long? ElapsedMs
+    {
+        get=>_elapsedMs;
+        set { _elapsedMs=value; OnPropertyChanged(); OnPropertyChanged(nameof(RoleDisplay)); }
+    }
     public string RoleDisplay => Role switch
     {
         "user" => "You",
-        "assistant" => AssistantName,
+        "assistant" => ElapsedMs is long ms ? $"{AssistantName}  ·  {ms/60000:00}:{ms/1000%60:00}" : AssistantName,
         "tool" => $"🔧 {ToolName}",
         "diag" => "⏱ diagnostics",
         _ => Role

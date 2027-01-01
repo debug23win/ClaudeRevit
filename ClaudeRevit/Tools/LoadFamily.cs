@@ -21,6 +21,7 @@ public class LoadFamily : IRevitTool
     {
         Properties = new Dictionary<string, JsonElement>
         {
+            ["symbol_name"] = NativeToolUtil.Field("string","Load only this exact type via LoadFamilySymbol. Otherwise try whole family, falling back to filename as type name."),
             ["file_path"] = JsonSerializer.SerializeToElement(new
             {
                 type = "string",
@@ -30,8 +31,9 @@ public class LoadFamily : IRevitTool
         Required = ["file_path"]
     };
 
-    // LoadFamily manages its own transaction; don't wrap.
+    // Keep family load outside run_batch and use an isolated transaction.
     public bool RequiresTransaction => false;
+    public bool RequiresNoTurnGroup => true;
 
     // Adds or renames something the project catalog lists.
     public bool InvalidatesCatalog => true;
@@ -48,14 +50,33 @@ public class LoadFamily : IRevitTool
         if (!path.EndsWith(".rfa", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"File must be a .rfa family file (got: {Path.GetExtension(path)}).");
 
-        if (!doc.LoadFamily(path, new SilentLoadOptions(), out var family))
-            throw new InvalidOperationException(
-                $"Revit rejected loading '{Path.GetFileName(path)}'. The family may already exist " +
-                "with conflicting structure, or the file may be corrupt.");
+        var symbol=NativeToolUtil.Text(input,"symbol_name");
+        return NativeToolUtil.Commit(doc,"Load family",false,()=>Load(doc,path,symbol)).Value;
+    }
 
+    internal static string Load(Document doc,string path,string symbol)
+    {
+        Family? family=null;
+        string method="LoadFamily";
+        long? selected=null;
+        if(string.IsNullOrWhiteSpace(symbol))
+        {
+            try{if(!doc.LoadFamily(path,new SilentLoadOptions(),out family))family=null;}
+            catch(Autodesk.Revit.Exceptions.ArgumentException){family=null;}
+        }
+        if(family==null)
+        {
+            method="LoadFamilySymbol";
+            if(string.IsNullOrWhiteSpace(symbol))symbol=Path.GetFileNameWithoutExtension(path);
+            if(!doc.LoadFamilySymbol(path,symbol,new SilentLoadOptions(),out var loaded)||loaded==null)
+                throw new ToolInputException($"Revit rejected {Path.GetFileName(path)} / {symbol}. Supply an exact symbol_name or check the loaded family.");
+            selected=loaded.Id.Value;
+            family=loaded.Family;
+        }
         var symbolIds = family.GetFamilySymbolIds();
         return Services.Json.Serialize(new
         {
+            method, symbol_id=selected,
             family_id = family.Id.Value,
             family_name = family.Name,
             category = family.FamilyCategory?.Name,

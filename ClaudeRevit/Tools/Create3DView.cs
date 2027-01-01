@@ -19,6 +19,7 @@ public class Create3DView : IRevitTool
     {
         Properties = new Dictionary<string, JsonElement>
         {
+            ["open_view"] = NativeToolUtil.Field("boolean","Request activation after commit (default true)."),
             ["name"] = JsonSerializer.SerializeToElement(new { type = "string", description = "Optional view name (must be unique)." })
         },
         Required = []

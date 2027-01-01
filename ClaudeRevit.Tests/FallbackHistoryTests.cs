@@ -11,6 +11,17 @@ public class FallbackHistoryTests : IDisposable
     public void Dispose() { try { Directory.Delete(_root, true); } catch { } }
 
     [Fact]
+    public void ReplyTimesSurviveRestart()
+    {
+        using(var ws=ConversationWorkspace.Acquire(_root,"project"))
+            HistoryStore.Save(ws,[new(){Role="assistant",Text="One",ElapsedMs=125000},new(){Role="assistant",Text="Two",ElapsedMs=7000}],[]);
+        using var reopened=ConversationWorkspace.Acquire(_root,"project");
+        var replies=HistoryStore.LoadUiMessages(reopened);
+        Assert.EndsWith("02:05",replies[0].RoleDisplay);
+        Assert.EndsWith("00:07",replies[1].RoleDisplay);
+    }
+
+    [Fact]
     public void FallbackAndCompactionBlocksSurviveARestartInPlace()
     {
         const string marker = """{"type":"fallback","from":{"model":"claude-fable-5-1"},"to":{"model":"claude-opus-4-8"},"trigger":{"type":"refusal","category":"cyber"}}""";

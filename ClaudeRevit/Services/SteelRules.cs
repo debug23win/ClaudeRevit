@@ -1,0 +1,25 @@
+using System.Text.Json;
+namespace ClaudeRevit.Services;
+
+internal static class SteelRules
+{
+    internal static object ConvertValue(object original,JsonElement value)=>original switch
+    {
+        int when value.TryGetInt32(out int integer)=>integer,
+        double when value.TryGetDouble(out double number)&&double.IsFinite(number)=>number,
+        string when value.ValueKind==JsonValueKind.String&&value.GetString() is {Length:<=512} text&&!text.Contains('\0')=>text,
+        bool when value.ValueKind is JsonValueKind.True or JsonValueKind.False=>value.GetBoolean(),
+        _=>throw new ArgumentException("Use the original Steel scalar type and native units.")
+    };
+    internal static int End(double startZ,double endZ,string end)
+    {
+        if(!double.IsFinite(startZ+endZ)||Math.Abs(endZ-startZ)<1e-7||end is not ("top" or "bottom"))
+            throw new ArgumentException("Choose top or bottom on a non-horizontal column.");
+        return (startZ>endZ)==(end=="top")?0:1;
+    }
+    internal static string Edge(double distance,double diameter,double minimum)
+    {
+        if(!double.IsFinite(distance+diameter+minimum)||diameter<=0||minimum<0)return "unknown";
+        return distance<=diameter/2?"breakout":distance<minimum?"below_minimum":minimum==0?"review_required":"within_supplied_limit";
+    }
+}

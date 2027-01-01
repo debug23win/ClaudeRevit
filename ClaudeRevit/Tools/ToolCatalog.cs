@@ -23,6 +23,7 @@ public static class ToolCatalog
     public static string CategoryOf(IRevitTool tool)
     {
         var n = tool.GetType().Name;
+        if(n.Contains("Steel",StringComparison.Ordinal))return "Modeling";
         if(n == "DrawingIsolation") return "Visibility";
         if(n == "DesignReview") return "Documentation";
         if(n == "FrameExchange") return "Structural analysis";

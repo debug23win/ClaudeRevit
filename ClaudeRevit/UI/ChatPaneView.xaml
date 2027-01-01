@@ -148,9 +148,19 @@
                                 </Style>
                             </Border.Style>
                             <StackPanel>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="⧉" ToolTip="Копировать ответ / Copy response" Padding="6,0" Click="CopyResponse_Click">
+                                        <Button.Style><Style TargetType="Button">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers><DataTrigger Binding="{Binding Role}" Value="assistant">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger></Style.Triggers>
+                                        </Style></Button.Style>
+                                    </Button>
                                 <TextBlock Text="{Binding RoleDisplay}"
                                            FontWeight="SemiBold" FontSize="11"
                                            Foreground="#555" Margin="0,0,0,3" />
+                                </DockPanel>
                                 <TextBlock Text="{Binding AttachmentDisplay}" TextWrapping="Wrap" Foreground="#1565C0" FontSize="11" />
                                 <ContentControl Content="{Binding}">
                                     <ContentControl.Style>
@@ -249,10 +259,13 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button Grid.Column="0" x:Name="AttachButton"
-                    Content="📎" Width="34" MinHeight="60" FontSize="15" Margin="0,0,6,0"
+            <UniformGrid Grid.Column="0" Rows="2">
+            <Button Content="▧" ToolTip="Вставить изображение из буфера / Paste image" Click="PasteImage_Click" Margin="0,0,6,2"/>
+            <Button x:Name="AttachButton"
+                    Content="📎" Width="34" MinHeight="28" FontSize="15" Margin="0,0,6,0"
                     Click="AttachButton_Click" VerticalAlignment="Stretch"
                     ToolTip="Attach multiple documents or images. You can also drop files here. / Прикрепить документы или изображения; можно перетащить несколько файлов." />
+            </UniformGrid>
             <TextBox x:Name="InputBox" Grid.Column="1"
                      AcceptsReturn="True" TextWrapping="Wrap"
                      MinHeight="60" MaxHeight="180"

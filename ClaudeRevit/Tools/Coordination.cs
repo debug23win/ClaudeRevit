@@ -27,6 +27,7 @@ public sealed class CheckClashes : IRevitTool
         ["set_a"] = NativeToolUtil.Any("{categories:[...], element_ids:[...]} in this model."),
         ["set_b"] = NativeToolUtil.Any("{categories:[...], element_ids:[...], link:'link name'}; element_ids are link ids when link is set."),
         ["min_volume_cm3"] = NativeToolUtil.Field("number", "Ignore overlaps smaller than this (default 1)."),
+        ["geometry_mode"]=NativeToolUtil.Field("string","standard or steel_fabrication. Uses final fine solids and connection material subelements. Failed booleans remain unresolved."),
         ["include_joined"] = NativeToolUtil.Field("boolean", "Report joined and host/insert pairs too (default false)."),
         ["limit"] = NativeToolUtil.Field("integer", "Max clashes listed (default 300)."),
         ["create_view"] = NativeToolUtil.Field("boolean", "Create a 3D review view of the clashes."),
@@ -39,6 +40,11 @@ public sealed class CheckClashes : IRevitTool
     public string Execute(IReadOnlyDictionary<string, JsonElement> input, UIApplication app)
     {
         var doc = NativeToolUtil.Doc(app);
+        var mode=NativeToolUtil.Text(input,"geometry_mode","standard");
+        if(mode is not ("standard" or "steel_fabrication"))throw new ToolInputException("Unknown geometry_mode.");
+        bool steel=mode=="steel_fabrication";
+        var unresolved=new HashSet<(long,long)>();
+        List<Solid> Bodies(Element e)=>steel?SteelGeometry.Fabricated(e):Solids(e);
         var setA = ToolInput.Required(input, "set_a"); var setB = ToolInput.Required(input, "set_b");
         var linkName = setB.TryGetProperty("link", out var ln) && ln.ValueKind == JsonValueKind.String ? ln.GetString() ?? "" : "";
         Document bDoc = doc; Transform toHost = Transform.Identity;
@@ -84,7 +90,7 @@ public sealed class CheckClashes : IRevitTool
                 corners.Max(p => p.X), corners.Max(p => p.Y), corners.Max(p => p.Z)));
             near.AddRange(unbounded);
             if (near.Count == 0) continue;
-            var solids = Solids(ea).Select(s => linkName.Length > 0 ? SolidUtils.CreateTransformed(s, toLink) : s).ToList();
+            var solids = Bodies(ea).Select(s => linkName.Length > 0 ? SolidUtils.CreateTransformed(s, toLink) : s).ToList();
             if (solids.Count == 0) continue;
             var symmetric = inB.Contains(ea.Id.Value);
             if (symmetric) processed.Add(ea.Id.Value);
@@ -97,7 +103,7 @@ public sealed class CheckClashes : IRevitTool
                 double volume = 0; XYZ? center = null; var intersects = false; var measured = true;
                 if (!cache.TryGetValue(candidate, out var other))
                 {
-                    other = Solids(eb);
+                    other = Bodies(eb);
                     if (cache.Count >= 128 || cachedSolids + other.Count > 512)
                     {
                         cache.Clear();
@@ -117,6 +123,7 @@ public sealed class CheckClashes : IRevitTool
                         {
                             // Boolean failed on awkward geometry; fall back to Revit's own intersection test.
                             measured = false;
+                            if(steel){unresolved.Add((ea.Id.Value,eb.Id.Value));continue;}
                             if (new FilteredElementCollector(bDoc, [eb.Id]).WherePasses(new ElementIntersectsSolidFilter(sa)).Any()) intersects = true;
                         }
                     }
@@ -137,6 +144,7 @@ public sealed class CheckClashes : IRevitTool
         }
         return Services.Json.Serialize(new
         {
+            geometry_mode=mode,incomplete_pairs=unresolved.Count,unresolved=unresolved.Take(100).Select(p=>new{a=p.Item1,b=p.Item2}),
             set_a = a.Count, set_b = b.Count, link = linkName.Length > 0 ? bDoc.Title : null, clashes = hits.Count,
             by_categories = hits.GroupBy(h => (h.A.Category?.Name, h.B.Category?.Name)).Select(g => new { a = g.Key.Item1, b = g.Key.Item2, count = g.Count() }),
             items = hits.OrderByDescending(h => h.VolumeCm3 ?? double.MaxValue).Take(limit).Select(h => new

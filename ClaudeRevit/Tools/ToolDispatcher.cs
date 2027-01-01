@@ -666,6 +666,17 @@ public class ToolDispatcher : IExternalEventHandler
                 }
                 catch { if (group?.GetStatus() == TransactionStatus.Started) group.RollBack(); throw; }
             }
+            if(tool is Create3DView&&(!job.Input.ContainsKey("open_view")||ToolInput.Flag(job.Input,"open_view"))&&
+                !ForceSuppress&&Services.DocumentSessions.Same(boundDocument,app.ActiveUIDocument?.Document))
+            {
+                try
+                {
+                    using var created=JsonDocument.Parse(result);
+                    var id=created.RootElement.GetProperty("id").GetInt64();
+                    if(boundDocument.GetElement(new ElementId(id)) is View3D view)app.ActiveUIDocument.RequestViewChange(view);
+                }
+                catch(Exception ex){Services.Log.Error("3D view activation",ex);}
+            }
             result = WritePlans.Annotate(job.DocumentKey, tool.Name, job.Input, result, changes.Raw(), plan);
             // Script tools report failures as normal {"ok":false,...} results without
             // throwing — read the flag from the result, or the journal would advertise
