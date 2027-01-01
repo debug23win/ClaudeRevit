@@ -14,7 +14,7 @@ public sealed class CreateSpdsSchedule:IRevitTool
     public bool MutatesWithoutTransaction=>true;
     public InputSchema InputSchema=>NativeToolUtil.Schema(new()
     {
-        ["profile"]=NativeToolUtil.Field("string","scheme_specification, timber_materials, timber_elements."),["standard_edition"]=NativeToolUtil.Field("string","2020 or 2026."),["category"]=NativeToolUtil.Field("string","Source category."),["name"]=NativeToolUtil.Field("string","Unique schedule name."),["existing_schedule_id"]=NativeToolUtil.Field("integer","Optional approved schedule to duplicate. Its field mappings are replaced; filters retained unless filters is supplied."),
+        ["profile"]=NativeToolUtil.Field("string","scheme_specification, timber_materials, timber_elements or project preset КЖ, КЖИ, КМ, КМД, АС, ВРС, ВД, ВОР, ЗД, АИ, СЖБ."),["standard_edition"]=NativeToolUtil.Field("string","2020 or 2026."),["category"]=NativeToolUtil.Field("string","Source category."),["name"]=NativeToolUtil.Field("string","Unique schedule name."),["existing_schedule_id"]=NativeToolUtil.Field("integer","Optional approved schedule to duplicate. Its field mappings are replaced; filters retained unless filters is supplied."),
         ["fields"]=NativeToolUtil.Any("Array in profile column order: {parameter_id? OR name?,heading?,width_mm?,unit?:mm|m|m2|m3|kg|t,accuracy?,total?:bool,alignment?:left|center|right}. A schedulable Count field can be resolved by its inspected name/parameter ID."),
         ["sort_fields"]=NativeToolUtil.Array("integer","Optional field indices for ascending sort/group."),["filters"]=NativeToolUtil.Any("Optional [{field_index,value}] equality filters; values are raw internal numeric units or text. Use to select steel/timber and building section."),["scope"]=NativeToolUtil.Field("string","filtered or entire_category; explicit entire_category allows an unfiltered schedule."),
         ["include_linked_files"]=NativeToolUtil.Field("boolean","Default false. Native live linked rows using fields already bound in the links; does not modify read-only linked documents."),
@@ -22,7 +22,7 @@ public sealed class CreateSpdsSchedule:IRevitTool
     },"profile","standard_edition","category","name","fields","scope","font_name");
     public string Execute(IReadOnlyDictionary<string,JsonElement> input,UIApplication app)
     {
-        var doc=NativeToolUtil.Doc(app);var profile=ToolInput.RequiredString(input,"profile");var columns=Services.SpdsTables.Columns(profile);
+        var doc=NativeToolUtil.Doc(app);var profile=ToolInput.RequiredString(input,"profile");var columns=Services.ProjectSchedules.Columns(profile);
         if(profile=="steel_rollup")throw new ToolInputException("The steel construction-group matrix needs create_spds_table.");
         var edition=ToolInput.RequiredString(input,"standard_edition");if(edition is not ("2020" or "2026"))throw new ToolInputException("Choose standard edition 2020/2026.");
         var fields=ToolInput.RequiredArray(input, "fields").EnumerateArray().ToArray();if(fields.Length!=columns.Count)throw new ToolInputException("Each required profile column needs a field mapping.");

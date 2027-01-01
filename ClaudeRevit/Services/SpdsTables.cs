@@ -105,3 +105,34 @@ public static class SpdsTables
         }
     }
 }
+
+// Editable project starting points. They do not assert compliance with a particular edition.
+public static class ProjectSchedules
+{
+    private static readonly Dictionary<string,SpdsColumn> Fields=new()
+    {
+        ["mark"]=new("mark","Марка",18),["designation"]=new("designation","Обозначение",50),
+        ["name"]=new("name","Наименование",65),["quantity"]=new("quantity","Кол.",15),
+        ["mass"]=new("mass","Масса ед., кг",22),["notes"]=new("notes","Примечание",28),
+        ["unit"]=new("unit","Ед. изм.",16),["grade"]=new("grade","Класс / марка",32),
+        ["diameter"]=new("diameter","Диаметр, мм",22),["length"]=new("length","Длина, мм",22),
+        ["volume"]=new("volume","Объём, м³",22),["shape"]=new("shape","Эскиз / форма",45)
+    };
+    public static readonly Dictionary<string,string> Templates=new()
+    {
+        ["КЖ"]="mark designation name quantity volume notes",
+        ["КЖИ"]="mark designation name quantity mass notes",
+        ["КМ"]="mark name grade length quantity mass notes",
+        ["КМД"]="mark designation name grade length quantity mass notes",
+        ["АС"]="mark designation name unit quantity notes",
+        ["ВРС"]="mark grade diameter mass notes",
+        ["ВД"]="mark shape diameter length quantity notes",
+        ["ВОР"]="designation name unit quantity notes",
+        ["ЗД"]="mark designation name quantity mass notes",
+        ["АИ"]="mark designation grade diameter length quantity mass notes",
+        ["СЖБ"]="mark designation name quantity volume mass notes"
+    };
+    public static List<SpdsColumn> Columns(string profile)=>Templates.TryGetValue(profile,out var fields)
+        ?fields.Split(' ').Select(k=>Fields[k]).ToList():SpdsTables.Columns(profile);
+    public static bool Missing(string? text)=>string.IsNullOrWhiteSpace(text)||text.Trim() is "-" or "—" or "–" or "?";
+}

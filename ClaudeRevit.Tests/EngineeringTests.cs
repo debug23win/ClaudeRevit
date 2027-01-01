@@ -11,4 +11,16 @@ public class EngineeringTests
         Assert.Equal(1L,p[2]);
         Assert.False(p.ContainsKey(4));
     }
+    [Fact] public void TemplatesResolveWithoutDuplicateColumns()
+    {
+        Assert.Equal(11,ProjectSchedules.Templates.Count);
+        foreach(var key in ProjectSchedules.Templates.Keys)
+        {
+            var columns=ProjectSchedules.Columns(key);
+            Assert.Equal(columns.Count,columns.Select(c=>c.Key).Distinct().Count());
+            Assert.Contains(columns,c=>c.Key=="quantity"||c.Key=="mass");
+        }
+        Assert.True(ProjectSchedules.Missing(" — "));
+        Assert.False(ProjectSchedules.Missing("0,00"));
+    }
 }
