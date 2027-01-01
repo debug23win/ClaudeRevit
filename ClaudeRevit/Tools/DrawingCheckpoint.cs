@@ -144,6 +144,6 @@ internal sealed class DrawingCheckpoint : IRevitTool
         var changed=facts.Keys.Union(before.Keys).Where(k=>facts.GetValueOrDefault(k)!=before.GetValueOrDefault(k)).Order().ToArray();
         return JsonSerializer.Serialize(new{name,baseline=old.Version,version,total=changed.Length,
             changes=changed.Skip(offset).Take(100).Select(k=>new{key=k,before=before.GetValueOrDefault(k),after=facts.GetValueOrDefault(k)}),
-            suggestion=changed.Any(k=>k.StartsWith("category/"))?"Inspect changed categories in affected views. Preview a selection filter for confirmed fabrication IDs and re-audit.":null});
+            suggestion=changed.Any(k=>k.StartsWith("category/"))?"Inspect changed categories in affected views. Preview isolate_fabrication_details for confirmed fabrication IDs and re-audit.":null});
     }
 }

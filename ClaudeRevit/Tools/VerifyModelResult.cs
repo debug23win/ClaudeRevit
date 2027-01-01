@@ -25,7 +25,7 @@ public sealed class VerifyModelResult : IRevitTool
     public bool RequiresTransaction => false;
     public InputSchema InputSchema => NativeToolUtil.Schema(new()
     {
-        ["checks"] = NativeToolUtil.Any("1..100 {kind:bounds|volume|parameter|native_rebar_host,element_id,expected_mm?:[X,Y,Z],expected_m3?,parameter_name? OR parameter_guid?,expected_value?,unit?:internal|mm|kg,tolerance?:nonnegative}. bounds compares solid extents; volume in m3. Native host validates Rebar and RebarHostData relationship, not cover."),
+        ["checks"] = NativeToolUtil.Any("1..100 {kind:bounds|volume|parameter|native_rebar_host|placement,element_id,expected_mm?:[X,Y,Z],placement requires origin_mm,axis_x,axis_y,mirrored, optional host_id, material_id,angle_deg (tolerance degrees),expected_m3?,parameter_name? OR parameter_guid?,expected_value?,unit?:internal|mm|kg,tolerance?:nonnegative}. bounds compares solid extents; volume in m3. Native host validates Rebar and RebarHostData relationship, not cover."),
         ["journal_run_id"] = NativeToolUtil.Field("string", "Optional exact run_id returned by get_script_journal. All checked IDs must be actual added/modified IDs of that run, and at least one geometry assertion is required to record experience.")
     }, "checks");
     public string Execute(IReadOnlyDictionary<string,JsonElement> input, UIApplication app)
@@ -60,6 +60,27 @@ public sealed class VerifyModelResult : IRevitTool
                         {double actual=p.StorageType==StorageType.Double?p.AsDouble():p.AsInteger();if(unit=="mm"&&p.Definition.GetDataType()==SpecTypeId.Length)actual*=Units.MmPerFoot;else if(unit=="kg"&&p.Definition.GetDataType()==SpecTypeId.Mass)actual=UnitUtils.ConvertFromInternalUnits(actual,UnitTypeId.Kilograms);else if(unit!="internal")throw new ToolInputException("Parameter dimension does not match unit.");var expected=v.ValueKind is JsonValueKind.True or JsonValueKind.False?v.GetBoolean()?1:0:v.GetDouble();if(!double.IsFinite(expected))throw new ToolInputException("Expected parameter must be finite.");valid=Math.Abs(actual-expected)<=tolerance;detail=$"Actual value {actual:R} {unit}.";}
                         else {detail="Unsupported parameter storage.";}
                         break;
+                    case "placement":
+                    {
+                        if(e is not FamilyInstance instance)throw new ToolInputException("Placement checks require FamilyInstance.");
+                        var transform=instance.GetTransform();
+                        var error=transform.Origin.DistanceTo(NativeToolUtil.Point(c.GetProperty("origin_mm")))*Units.MmPerFoot;
+                        double angle=c.TryGetProperty("angle_deg",out var degrees)?degrees.GetDouble():.1;
+                        if(!double.IsFinite(angle)||angle<0||angle>180)throw new ToolInputException("Invalid angular tolerance.");
+                        double Deviation(XYZ actual,string key)
+                        {
+                            var axis=NativeToolUtil.Point(c.GetProperty(key),false);
+                            if(axis.IsZeroLength())throw new ToolInputException("Zero axis.");
+                            return actual.AngleTo(axis)*180/Math.PI;
+                        }
+                        double dx=Deviation(transform.BasisX,"axis_x"),dy=Deviation(transform.BasisY,"axis_y");
+                        valid=error<=tolerance&&dx<=angle&&dy<=angle&&instance.Mirrored==c.GetProperty("mirrored").GetBoolean()&&
+                            (!c.TryGetProperty("host_id",out var h)||instance.Host?.Id.Value==h.GetInt64())&&
+                            (!c.TryGetProperty("material_id",out var mat)||instance.GetMaterialIds(false).Contains(new ElementId(mat.GetInt64())));
+                        detail=$"Origin deviation {error:F3} mm, axis X/Y {dx:F3}/{dy:F3} degrees, mirrored={instance.Mirrored}, host={instance.Host?.Id.Value}.";
+                        geometryAssertion=true;
+                        break;
+                    }
                     case "native_rebar_host":
                         valid=e is Rebar r && doc.GetElement(r.GetHostId()) is { } host && RebarHostData.GetRebarHostData(host)?.IsValidHost()==true && r.Quantity>0;
                         detail="Native Rebar host validity/quantity only; cover and unsampled positions are not certified.";break;

@@ -1,3 +1,4 @@
+using Autodesk.Revit.DB.Structure;
 using System.Text.Json;
 using Anthropic.Models.Beta.Messages;
 using Autodesk.Revit.DB;
@@ -56,6 +57,7 @@ internal sealed class StructuralAudit : IRevitTool
         var edges=new List<(long,long)>();
         var evidence=new List<object>();
         var shift=Transform.CreateTranslation(-XYZ.BasisZ*dz);
+        var cache=new Dictionary<int,List<Solid>>();
         int pairs=0;
         for(int i=0;i<ids.Count;i++)
         {
@@ -63,7 +65,17 @@ internal sealed class StructuralAudit : IRevitTool
             ToolContext.ReportProgress(i,ids.Count,"Опирание");
             var b=boxes[i];
             var upper=ids[i].Value;
-            var solids=CheckClashes.Solids(doc.GetElement(ids[i]));
+            List<Solid> Solids(int k)
+            {
+                if(!cache.TryGetValue(k,out var parts))
+                {
+                    parts=CheckClashes.Solids(doc.GetElement(ids[k]));
+                    if(cache.Count>=32)cache.Clear();
+                    if(parts.Count<=12)cache[k]=parts;
+                }
+                return parts;
+            }
+            var solids=Solids(i);
             foreach(int j in index.Find(b with {Z=b.Z-dz}))
             {
                 if(i==j||boxes[j].Z>=b.Z||boxes[j].W>b.W)continue;
@@ -71,7 +83,7 @@ internal sealed class StructuralAudit : IRevitTool
                 if(++pairs>12000) throw new ToolInputException("Too many candidate pairs. Reduce scope.");
                 var lower=ids[j].Value;
                 double overlap=0,probe=0;
-                var others=CheckClashes.Solids(doc.GetElement(ids[j]));
+                var others=Solids(j);
                 bool unknown=solids.Count==0||others.Count==0;
                 try
                 {
@@ -89,9 +101,19 @@ internal sealed class StructuralAudit : IRevitTool
             }
         }
         var paths=Engineering.Paths(roots,edges);
+        cache.Clear();
         var manager=AnalyticalUtil.Manager(doc);
+        double? Offset(ElementId id)
+        {
+            if(doc.GetElement(id)?.Location is not LocationCurve physical||!manager.HasAssociation(id)||
+               doc.GetElement(manager.GetAssociatedElementId(id)) is not AnalyticalMember m)return null;
+            var curve=m.GetCurve();
+            if(!curve.IsBound||!physical.Curve.IsBound)return null;
+            double Diff(int reverse)=>new[]{0,.5,1}.Max(t=>physical.Curve.Evaluate(t,true).DistanceTo(curve.Evaluate(Math.Abs(reverse-t),true)));
+            return Math.Min(Diff(0),Diff(1))*Units.MmPerFoot;
+        }
         var rows=ids.Select(id=>new{id=id.Value,next_support=paths.TryGetValue(id.Value,out long n)?(long?)n:null,
-            eligible=eligible.Contains(id.Value),analytical=manager.HasAssociation(id)}).ToList();
+            eligible=eligible.Contains(id.Value),analytical=manager.HasAssociation(id),axis_deviation_mm=Offset(id)}).ToList();
         bool preview=Preview(input);
         long? view=null;
         if(ToolInput.Flag(input,"create_view"))

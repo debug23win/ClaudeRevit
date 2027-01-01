@@ -31,7 +31,10 @@ internal sealed class ModelChangeCapture
         try
         {
             var element = _doc.GetElement(new ElementId(id)); var box = element?.get_BoundingBox(null);
-            return new { id, exists = element != null, category = element?.Category?.Name,
+            var instance=element as FamilyInstance; var frame=instance?.GetTransform();
+            return new { id, exists = element != null, host=instance?.Host?.Id.Value, instance?.Mirrored,
+                origin_mm=frame==null?null:NativeToolUtil.Mm(frame.Origin),
+                axis_x=frame==null?null:NativeToolUtil.Vector(frame.BasisX),axis_y=frame==null?null:NativeToolUtil.Vector(frame.BasisY),category = element?.Category?.Name,
                 representation = element == null ? "missing" : ModelProvenance.Representation(element),
                 bounds_mm = box == null ? null : new[] { (box.Max.X-box.Min.X)*Units.MmPerFoot, (box.Max.Y-box.Min.Y)*Units.MmPerFoot, (box.Max.Z-box.Min.Z)*Units.MmPerFoot } };
         }

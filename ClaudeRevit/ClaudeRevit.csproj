@@ -135,6 +135,7 @@
     </PropertyGroup>
     <ItemGroup>
       <ReleaseFiles Include="$(TargetPath)" />
+      <ReleaseFiles Include="$(ProjectDir)..\scripts\frame_exchange.py" />
       <ReleaseFiles Include="@(ReferenceCopyLocalPaths)" />
       <ReleaseFiles Include="$(PkgMicrosoft_Web_WebView2)/build/native/x64/WebView2Loader.dll" />
       <ReleaseFiles Include="$(ProjectDir)ClaudeRevit.addin" />
