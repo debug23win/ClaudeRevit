@@ -4,6 +4,12 @@
 
 Chat pane and MCP server for **Autodesk Revit 2025, 2026 and 2027** on Windows. Inspect the live model, build elements, check clashes, prepare schedules and issue drawings. Connect Codex or Claude Code via MCP, or choose an API provider. Available commands depend on Revit version, installed extensions and enabled tool groups.
 
+## Structural review in 5.0
+
+[Acceptance cases and limitations](docs/engineering-acceptance.md) · [Workflow guide in Russian](docs/engineering-5.ru.md)
+
+Check potential bearing paths, review managed prototypes, compare drawing checkpoints, place adaptive panels and run independent read-only Codex reviews before issuing structural sheets.
+
 ## What's new in 4.1
 
 Check the SQLite index against live model rows, preview layout repairs with PDF checks, recover interrupted read-only jobs, cross-check a simply supported beam with OpenSeesPy and compare MCP category queries.
