@@ -111,7 +111,10 @@ internal sealed class LoadSteelConnections:IRevitTool
     {
         var doc=Doc(app);
         var loaded=SteelCatalog.Types(doc);
-        var palette=SteelBridge.Palette();
+        List<SteelBridge.PaletteItem> palette;
+        try{palette=SteelBridge.Palette();}
+        catch(ToolInputException ex) when(!input.ContainsKey("connections"))
+        {return JsonSerializer.Serialize(new{loaded,unavailable=ex.Message});}
         if(!input.TryGetValue("connections",out var rows))
             return JsonSerializer.Serialize(new{loaded,available=palette.Where(p=>(p.Command+" "+p.Name+" "+p.Guid).Contains(Text(input,"search"),StringComparison.OrdinalIgnoreCase))});
         if(rows.GetArrayLength() is <1 or >30)throw new ToolInputException("Select 1..30 connections.");

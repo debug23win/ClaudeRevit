@@ -631,7 +631,7 @@ public partial class ChatPaneView : UserControl, IDisposable
                 throw new IOException(L("Image exceeds 32 MP.", "Изображение больше 32 Мп."));
             var remaining = AttachmentStore.MaxBatchBytes - session.Attachments.Sum(a => a.Size);
             // Copy the pixels on the STA before the clipboard can change or another drawing opens.
-            var frozen = source.IsFrozen ? source : new WriteableBitmap(source);
+            BitmapSource frozen = source.IsFrozen ? source : new WriteableBitmap(source);
             if (!frozen.IsFrozen) frozen.Freeze();
             var attachment = await Task.Run(() =>
             {
@@ -1084,13 +1084,23 @@ public partial class ChatPaneView : UserControl, IDisposable
         // touching StatusText directly would throw. Fire-and-forget on purpose — a status line is
         // not worth making the loop wait for the dispatcher.
         var cancellation = new CancellationTokenSource(); session.Cancellation = cancellation;
-        var firstReplyIndex=messages.Count;
+        var timedReplies=new List<ChatMessage>();
+        void TimeText(object? sender,System.ComponentModel.PropertyChangedEventArgs change)
+        {
+            if(change.PropertyName==nameof(ChatMessage.Text)&&sender is ChatMessage msg&&msg.ElapsedMs/1000!=session.Clock.ElapsedMilliseconds/1000)
+                msg.ElapsedMs=session.Clock.ElapsedMilliseconds;
+        }
         session.Clock.Restart();
         void TrackReply(object? sender,NotifyCollectionChangedEventArgs change)
         {
             if(change.NewItems==null)return;
             foreach(ChatMessage item in change.NewItems)
-                if(item.Role=="assistant")item.ElapsedMs=session.Clock.ElapsedMilliseconds;
+                if(item.Role=="assistant")
+                {
+                    timedReplies.Add(item);
+                    item.ElapsedMs=session.Clock.ElapsedMilliseconds;
+                    item.PropertyChanged+=TimeText;
+                }
         }
         messages.CollectionChanged+=TrackReply;
         session.LastSignal = session.PhaseStart = TimeSpan.Zero;
@@ -1134,7 +1144,8 @@ public partial class ChatPaneView : UserControl, IDisposable
         {
             session.Clock.Stop();
             messages.CollectionChanged-=TrackReply;
-            var reply=messages.Skip(firstReplyIndex).LastOrDefault(m=>m.Role=="assistant");
+            foreach(var item in timedReplies)item.PropertyChanged-=TimeText;
+            var reply=timedReplies.LastOrDefault();
             if(reply!=null)reply.ElapsedMs=session.Clock.ElapsedMilliseconds;
             session.Cancellation = null;
             service.OnRound = null; service.OnStatus = null;

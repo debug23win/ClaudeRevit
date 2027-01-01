@@ -53,6 +53,35 @@ internal static class SteelGeometry
         if(result.Count==0)throw new ToolInputException($"No final solid for {element.Id}.");
         return result;
     }
+    // Sample only opposing finite planar faces. Null means no witnessed gap, not zero clearance.
+    public static double? PlanarGap(List<Solid> left,List<Solid> right,double max)
+    {
+        double? best=null;
+        var a=left.SelectMany(s=>s.Faces.OfType<PlanarFace>()).ToList();
+        var b=right.SelectMany(s=>s.Faces.OfType<PlanarFace>()).ToList();
+        if((long)a.Count*b.Count>100000)throw new ToolInputException("Too many planar faces for clearance analysis.");
+        static bool Witness(PlanarFace from,PlanarFace to)
+        {
+            using var mesh=from.Triangulate();
+            for(int i=0;i<mesh.NumTriangles;i++)
+            {
+                if((i&127)==0)ToolContext.ThrowIfCancelled();
+                var t=mesh.get_Triangle(i);
+                var point=(t.get_Vertex(0)+t.get_Vertex(1)+t.get_Vertex(2))/3;
+                if(to.Project(point) is {} projection&&to.IsInside(projection.UVPoint))return true;
+            }
+            return false;
+        }
+        foreach(var x in a)
+        foreach(var y in b)
+        {
+            if(x.FaceNormal.DotProduct(y.FaceNormal)>-.99999999)continue;
+            double distance=(y.Origin-x.Origin).DotProduct(x.FaceNormal);
+            if(distance<0||distance>max+1e-8||distance>=best)continue;
+            if(Witness(x,y)||Witness(y,x))best=distance;
+        }
+        return best;
+    }
     public static double Minimum(IReadOnlyDictionary<string,JsonElement> input)
     {
         double limit=ToolInput.OptionalDouble(input,"min_edge_mm")??0;
@@ -65,7 +94,7 @@ internal static class SteelGeometry
     {
         var bodies=new List<Body>();
         var missing=new HashSet<string>();
-        var plates=new List<(string Id,PlanarFace Face,CurveLoop Rim)>();
+        var plates=new List<(string Id,PlanarFace Face,CurveLoop Rim,XYZ Middle)>();
         var cylinders=new List<(string Id,CylindricalFace Face,double Min,double Max)>();
         var fasteners=new HashSet<string>();
         double[] Rounded(XYZ p)=>Mm(p).Select(n=>Math.Round(n,3)).ToArray();
@@ -87,39 +116,51 @@ internal static class SteelGeometry
                 {
                     var face=s.Faces.OfType<PlanarFace>().MaxBy(f=>f.Area);
                     var rim=face?.GetEdgesAsCurveLoops().Where(l=>l.IsCounterclockwise(face.FaceNormal)).MaxBy(l=>l.GetExactLength());
-                    if(face!=null&&rim!=null)plates.Add((key,face,rim));else missing.Add(key);
+                    if(face==null||rim==null){missing.Add(key);continue;}
+                    var back=s.Faces.OfType<PlanarFace>().Where(f=>f.FaceNormal.DotProduct(face.FaceNormal)<-.999999).MaxBy(f=>f.Area);
+                    if(back==null){missing.Add(key);continue;}
+                    plates.Add((key,face,rim,(face.Origin+back.Origin)*.5));
                 }
                 if(!fastener)continue;
                 foreach(var c in s.Faces.OfType<CylindricalFace>())
                 {
                     var axis=c.Axis.Normalize();
-                    var heights=c.Triangulate().Vertices.Select(v=>v.DotProduct(axis)).ToArray();
+                    using var mesh=c.Triangulate();
+                    var heights=mesh.Vertices.Select(v=>v.DotProduct(axis)).ToArray();
                     if(heights.Length==0)continue;
                     cylinders.Add((key,c,heights.Min(),heights.Max()));
                 }
             }
         }
         var edges=new Dictionary<(string,string,long,long,long),EdgeCheck>();
-        foreach(var (key,shaft,min,max) in cylinders)
-        foreach(var (plate,face,rim) in plates)
+        foreach(var (plate,face,rim,middle) in plates)
         {
-            ToolContext.ThrowIfCancelled();
-            var axis=shaft.Axis.Normalize();
-            if(Math.Abs(axis.DotProduct(face.FaceNormal))<.9999)continue;
-            double height=face.Origin.DotProduct(axis);
-            if(height<min-1e-5||height>max+1e-5)continue;
-            var center=shaft.Origin+axis*(height-shaft.Origin.DotProduct(axis));
-            var pos=Rounded(center);
-            var index=(plate,key,(long)Math.Round(pos[0]*100),(long)Math.Round(pos[1]*100),(long)Math.Round(pos[2]*100));
-            double diameter=2*shaft.get_Radius(0).GetLength()*Units.MmPerFoot;
-            if(edges.TryGetValue(index,out var existing)&&existing.DiameterMm>=diameter)continue;
-            double distance=rim.Min(c=>c.Distance(center))*Units.MmPerFoot;
-            // A planar face projection alone fails for an axis through a drilled hole.
+            // Fill internal hole loops for containment only, once per plate.
             using var envelope=GeometryCreationUtilities.CreateExtrusionGeometry([rim],face.FaceNormal,1);
-            using var probe=Line.CreateBound(center-face.FaceNormal,center+face.FaceNormal*2);
-            using var cut=envelope.IntersectWithCurve(probe,new SolidCurveIntersectionOptions());
-            if(cut.SegmentCount==0)continue;
-            edges[index]=new(plate,key,pos,diameter,distance,distance-diameter/2,SteelRules.Edge(distance,diameter,minimum));
+            foreach(var (key,shaft,min,max) in cylinders)
+            {
+                ToolContext.ThrowIfCancelled();
+                var axis=shaft.Axis.Normalize();
+                if(Math.Abs(axis.DotProduct(face.FaceNormal))<.9999)continue;
+                double height=middle.DotProduct(axis);
+                if(height<min-1e-5||height>max+1e-5)continue;
+                var center=shaft.Origin+axis*(face.Origin-shaft.Origin).DotProduct(axis);
+                var pos=Rounded(center);
+                var index=(plate,key,(long)Math.Round(pos[0]*100),(long)Math.Round(pos[1]*100),(long)Math.Round(pos[2]*100));
+                double diameter=2*shaft.get_Radius(0).GetLength()*Units.MmPerFoot;
+                if(edges.TryGetValue(index,out var existing)&&existing.DiameterMm>=diameter)continue;
+                double distance=rim.Min(c=>c.Distance(center))*Units.MmPerFoot;
+
+                using var probe=Line.CreateBound(center-face.FaceNormal,center+face.FaceNormal*2);
+                using var options=new SolidCurveIntersectionOptions();
+                using var cut=envelope.IntersectWithCurve(probe,options);
+                if(cut.SegmentCount==0)
+                {
+                    if(distance<diameter*.5+minimum)missing.Add(key);
+                    continue;
+                }
+                edges[index]=new(plate,key,pos,diameter,distance,distance-diameter/2,SteelRules.Edge(distance,diameter,minimum));
+            }
         }
         var tested=edges.Values.Select(e=>e.Fastener).ToHashSet();
         return new(h.Id.Value,h.GetTypeId().Value,h.GetFailed(),bodies.ToArray(),edges.Values.ToArray(),missing.ToArray(),

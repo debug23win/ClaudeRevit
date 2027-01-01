@@ -27,8 +27,9 @@ public sealed class CheckClashes : IRevitTool
         ["set_a"] = NativeToolUtil.Any("{categories:[...], element_ids:[...]} in this model."),
         ["set_b"] = NativeToolUtil.Any("{categories:[...], element_ids:[...], link:'link name'}; element_ids are link ids when link is set."),
         ["min_volume_cm3"] = NativeToolUtil.Field("number", "Ignore overlaps smaller than this (default 1)."),
+        ["clearance_mm"]=NativeToolUtil.Field("number","Steel only. Search for opposing planar gaps up to 500 mm on explicit small scopes, default off."),
         ["geometry_mode"]=NativeToolUtil.Field("string","standard or steel_fabrication. Uses final fine solids and connection material subelements. Failed booleans remain unresolved."),
-        ["include_joined"] = NativeToolUtil.Field("boolean", "Report joined and host/insert pairs too (default false)."),
+        ["include_joined"] = NativeToolUtil.Field("boolean", "Report joined and host/insert pairs too (default true for steel, false otherwise)."),
         ["limit"] = NativeToolUtil.Field("integer", "Max clashes listed (default 300)."),
         ["create_view"] = NativeToolUtil.Field("boolean", "Create a 3D review view of the clashes."),
         ["view_name"] = NativeToolUtil.Field("string", "Review view name (default 'Коллизии <date>')."),
@@ -44,6 +45,11 @@ public sealed class CheckClashes : IRevitTool
         if(mode is not ("standard" or "steel_fabrication"))throw new ToolInputException("Unknown geometry_mode.");
         bool steel=mode=="steel_fabrication";
         var unresolved=new HashSet<(long,long)>();
+        var gaps=new List<object>();
+        int gapChecks=0;
+        double clearance=(ToolInput.OptionalDouble(input,"clearance_mm")??0)/Units.MmPerFoot;
+        if(!double.IsFinite(clearance)||clearance<0||clearance>500/Units.MmPerFoot||!steel&&clearance!=0)
+            throw new ToolInputException("clearance_mm requires steel_fabrication and a value from 0 to 500 mm.");
         List<Solid> Bodies(Element e)=>steel?SteelGeometry.Fabricated(e):Solids(e);
         var setA = ToolInput.Required(input, "set_a"); var setB = ToolInput.Required(input, "set_b");
         var linkName = setB.TryGetProperty("link", out var ln) && ln.ValueKind == JsonValueKind.String ? ln.GetString() ?? "" : "";
@@ -59,7 +65,7 @@ public sealed class CheckClashes : IRevitTool
         var b = Collect(bDoc, setB, 50000);
         if (a.Count == 0 || b.Count == 0) throw new ToolInputException($"Set A has {a.Count} and set B {b.Count} elements with geometry; both must be non-empty.");
         var minVolume = (input.TryGetValue("min_volume_cm3", out var mv) && mv.ValueKind == JsonValueKind.Number ? mv.GetDouble() : 1) / 28316.846592;   // cm³ → ft³
-        var includeJoined = ToolInput.Flag(input, "include_joined");
+        var includeJoined = steel&&!input.ContainsKey("include_joined")||ToolInput.Flag(input, "include_joined");
         var toLink = toHost.Inverse;
         var hits = new List<Hit>(); var failedVolume = 0;
         // In a self-check remember processed rows rather than every overlapping pair.
@@ -86,8 +92,8 @@ public sealed class CheckClashes : IRevitTool
             using var box = ea.get_BoundingBox(null); if (box == null) continue;
             var corners = (from x in new[] { box.Min.X, box.Max.X } from y in new[] { box.Min.Y, box.Max.Y } from z in new[] { box.Min.Z, box.Max.Z }
                            select toLink.OfPoint(box.Transform.OfPoint(new XYZ(x, y, z)))).ToList();
-            var near = index.Find(new(corners.Min(p => p.X), corners.Min(p => p.Y), corners.Min(p => p.Z),
-                corners.Max(p => p.X), corners.Max(p => p.Y), corners.Max(p => p.Z)));
+            var near = index.Find(new(corners.Min(p => p.X)-clearance, corners.Min(p => p.Y)-clearance, corners.Min(p => p.Z)-clearance,
+                corners.Max(p => p.X)+clearance, corners.Max(p => p.Y)+clearance, corners.Max(p => p.Z)+clearance));
             near.AddRange(unbounded);
             if (near.Count == 0) continue;
             var solids = Bodies(ea).Select(s => linkName.Length > 0 ? SolidUtils.CreateTransformed(s, toLink) : s).ToList();
@@ -127,6 +133,12 @@ public sealed class CheckClashes : IRevitTool
                             if (new FilteredElementCollector(bDoc, [eb.Id]).WherePasses(new ElementIntersectsSolidFilter(sa)).Any()) intersects = true;
                         }
                     }
+                if(!intersects&&measured&&clearance>0)
+                {
+                    if(++gapChecks>500)throw new ToolInputException("Limit clearance analysis to 500 nearby pairs.");
+                    var gap=SteelGeometry.PlanarGap(solids,other,clearance);
+                    gaps.Add(new{a=ea.Id.Value,b=eb.Id.Value,volume_cm3=0,planar_gap_mm=gap*Units.MmPerFoot});
+                }
                 if (!intersects) continue;
                 if (!measured) failedVolume++;
                 if (measured && volume < minVolume) continue;
@@ -144,7 +156,7 @@ public sealed class CheckClashes : IRevitTool
         }
         return Services.Json.Serialize(new
         {
-            geometry_mode=mode,incomplete_pairs=unresolved.Count,unresolved=unresolved.Take(100).Select(p=>new{a=p.Item1,b=p.Item2}),
+            geometry_mode=mode,clearance_samples=gaps,incomplete_pairs=unresolved.Count,unresolved=unresolved.Take(100).Select(p=>new{a=p.Item1,b=p.Item2}),
             set_a = a.Count, set_b = b.Count, link = linkName.Length > 0 ? bDoc.Title : null, clashes = hits.Count,
             by_categories = hits.GroupBy(h => (h.A.Category?.Name, h.B.Category?.Name)).Select(g => new { a = g.Key.Item1, b = g.Key.Item2, count = g.Count() }),
             items = hits.OrderByDescending(h => h.VolumeCm3 ?? double.MaxValue).Take(limit).Select(h => new

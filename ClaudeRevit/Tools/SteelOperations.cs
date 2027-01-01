@@ -112,6 +112,7 @@ internal sealed class EditSteelJoint:IRevitTool
     public InputSchema InputSchema=>Schema(new(){
         ["connection_id"]=Field("integer","Native connection with no instance overrides."),
         ["changes"]=Any("Object of exact keys from get_steel_joint_parameters and typed values."),
+        ["classification_only"]=Field("boolean","Explicit text-only grade/class change. Requires unchanged geometry and matching readback."),
         ["type_name"]=Field("string","Unique name for the private type."),
         ["min_edge_mm"]=Field("number","Engineer-approved minimum distance from axis."),
         ["preview"]=Field("boolean","Default true. Apply with plan_token.")},"connection_id","changes","type_name");
@@ -128,6 +129,9 @@ internal sealed class EditSteelJoint:IRevitTool
         var before=SteelGeometry.Inspect(joint,minimum);
         var parameters=SteelBridge.Parameters(joint);
         var changes=ToolInput.Required(input,"changes");
+        var classification=ToolInput.Flag(input,"classification_only");
+        if(classification&&changes.EnumerateObject().Any(p=>p.Value.ValueKind!=JsonValueKind.String))
+            throw new ToolInputException("Only text classifications support unchanged geometry.");
         Dictionary<string,object>? desired=null;
         SteelGeometry.Audit? after=null;
         StructuralConnectionHandlerType? edited=null;
@@ -144,8 +148,9 @@ internal sealed class EditSteelJoint:IRevitTool
             foreach(var p in changes.EnumerateObject())
                 if(!actual.TryGetValue(p.Name,out var v)||!Equals(v,desired![p.Name]))throw new ToolInputException("Steel readback mismatch: "+p.Name);
             after=SteelGeometry.Inspect(joint,minimum);
-            if(!preview&&(after.Blocked||before.Signature()==after.Signature()))
-                throw new ToolInputException("Geometry unchanged, incomplete or blocked. No edit retained.");
+            bool sameGeometry=before.Signature()==after.Signature();
+            if(!preview&&(after.Blocked||sameGeometry!=classification||changes.EnumerateObject().All(p=>Equals(parameters[p.Name],desired![p.Name]))))
+                throw new ToolInputException("Geometry check failed, unchanged values or blocked distances. No edit retained.");
         });
         return JsonSerializer.Serialize(new{preview,id=preview?(long?)null:result.Value,before,after,
             geometry_changed=before.Signature()!=after!.Signature(),fields=changes.EnumerateObject().Select(p=>new{p.Name,previous=parameters[p.Name],current=p.Value}),result.Warnings});
