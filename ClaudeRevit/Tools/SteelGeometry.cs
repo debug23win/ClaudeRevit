@@ -1,7 +1,6 @@
 using Autodesk.Revit.DB.Steel;
 using System.IO;
 using System.Text.Json;
-using Anthropic.Models.Beta.Messages;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
 using Autodesk.Revit.UI;

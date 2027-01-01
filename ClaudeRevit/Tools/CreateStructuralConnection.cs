@@ -13,13 +13,19 @@ public sealed class CreateStructuralConnection : IRevitTool
     public bool RequiresTransaction => true;
     public InputSchema InputSchema => NativeToolUtil.Schema(new()
     {
-        ["member_ids"]=NativeToolUtil.Array("integer","2..10 native structural column/framing member IDs."),
+        ["end"]=NativeToolUtil.Field("string","For a single column only, bottom or top. Requires compatible detailed type."),
+        ["member_ids"]=NativeToolUtil.Array("integer","1..10 native structural column/framing member IDs."),
         ["connection_type_id"]=NativeToolUtil.Field("integer","Optional loaded StructuralConnectionHandlerType from list_structural_connection_types.")
     },"member_ids");
     public void Preflight(IReadOnlyDictionary<string,JsonElement> input,UIApplication app)
     {
         var doc=NativeToolUtil.Doc(app);var ids=NativeToolUtil.Ids(ToolInput.Required(input, "member_ids"),10);
-        if(ids.Count<2)throw new ToolInputException("A connection needs at least two members.");
+        if(ids.Count==1)
+        {
+            if(!input.ContainsKey("connection_type_id"))throw new ToolInputException("One column needs a compatible detailed type.");
+            SteelPlacement.End(doc,ids[0],ToolInput.RequiredString(input,"end"));
+        }
+        else if(input.ContainsKey("end"))throw new ToolInputException("end only applies to a single column.");
         foreach(var id in ids)
         {
             var e=NativeToolUtil.Element(doc,id.Value);
@@ -32,7 +38,10 @@ public sealed class CreateStructuralConnection : IRevitTool
         Preflight(input,app);var doc=NativeToolUtil.Doc(app);var ids=NativeToolUtil.Ids(ToolInput.Required(input, "member_ids"),10);
         var detailed=input.TryGetValue("connection_type_id",out var type);
         var connection=detailed?StructuralConnectionHandler.Create(doc,ids,new ElementId(type.GetInt64())):StructuralConnectionHandler.CreateGenericConnection(doc,ids);
+        if(ids.Count==1)connection.SingleElementEndIndex=SteelPlacement.End(doc,ids[0],ToolInput.RequiredString(input,"end"));
         doc.Regenerate();
+        if(ids.Count==1&&(!connection.IsDetailed()||connection.GetFailed()||connection.SingleElementEndIndex!=SteelPlacement.End(doc,ids[0],ToolInput.RequiredString(input,"end"))))
+            throw new ToolInputException("Incompatible single-member connection type or end.");
         return Services.Json.Serialize(new { id=connection.Id.Value,representation="native StructuralConnectionHandler",connected_element_ids=connection.GetConnectedElementIds().Select(i=>i.Value).ToArray(),
             requested_detailed_type=detailed,warnings=detailed?Array.Empty<string>():new[]{"Generic logical connection: no plate/bolt fabrication geometry was generated."} });
     }

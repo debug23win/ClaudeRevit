@@ -148,7 +148,7 @@ public sealed class CreateAnalyticalModel : IRevitTool
         return m;
     }
 
-    private static Curve ColumnLine(Document doc, FamilyInstance column)
+    internal static Curve ColumnLine(Document doc, FamilyInstance column)
     {
         if (column.Location is LocationCurve lc) return lc.Curve;   // slanted column
         var p = ((LocationPoint)column.Location).Point;

@@ -17,7 +17,8 @@ internal sealed class StructuralJoint : IRevitTool
     public bool MutatesWithoutTransaction=>true;
     public InputSchema InputSchema=>Schema(new(){
         ["action"]=Field("string","plan, create_steel, create_rc, details or audit"),
-        ["member_ids"]=NativeToolUtil.Array("integer","2..10 elements, include relevant plates/inserts for local bounds."),
+        ["member_ids"]=NativeToolUtil.Array("integer","1..10 elements, include relevant plates/inserts for local bounds."),
+        ["end"]=Field("string","For one column with a compatible detailed type: bottom or top."),
         ["center_mm"]=NativeToolUtil.Array("number","Joint center XYZ, internal coordinates."),
         ["radius_mm"]=Field("number","Half-width of installation space, default 500."),
         ["connection_type_id"]=Field("integer","Detailed native steel type for create_steel."),
@@ -30,7 +31,7 @@ internal sealed class StructuralJoint : IRevitTool
         var doc=Doc(app);
         var action=ToolInput.RequiredString(input,"action");
         var ids=Ids(ToolInput.RequiredArray(input,"member_ids"),10);
-        if(ids.Count<2)throw new ToolInputException("At least two members required.");
+        if(ids.Count<2&&action=="create_rc")throw new ToolInputException("RC joints require two or more members.");
         var center=Point(input["center_mm"]);
         var r=(ToolInput.OptionalDouble(input,"radius_mm")??500)/Units.MmPerFoot;
         if(!double.IsFinite(r)||r is <0.05 or >100)throw new ToolInputException("Invalid installation radius.");
