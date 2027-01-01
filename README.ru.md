@@ -1,6 +1,6 @@
 # ClaudeRevit
 
-[English](README.md) · **Русский** · [Скачать](https://github.com/debug23win/ClaudeRevit/releases/latest) · [Установка](#установка-для-пользователей) · [Справка по КР и PDF](docs/kr.ru.md)
+[English](README.md) · **Русский** · [Скачать](https://github.com/debug23win/ClaudeRevit/releases/latest) · [Установка](#установка-для-пользователей) · [Справка по КР и PDF](docs/kr.ru.md) · [Steel Tools 5.1, предварительная версия](docs/steel-tools.ru.md)
 
 Чат и MCP-сервер для **Autodesk Revit 2025, 2026 и 2027** под Windows. Агент читает модель, создаёт элементы, проверяет коллизии, готовит спецификации и выпускает листы. Подключите Codex или Claude Code через MCP либо выберите API в настройках. Доступные команды зависят от версии Revit, установленных плагинов и включённых групп инструментов.
 

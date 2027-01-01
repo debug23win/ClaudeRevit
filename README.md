@@ -1,6 +1,6 @@
 # ClaudeRevit
 
-**English** · [Русский](README.ru.md) · [Download](https://github.com/debug23win/ClaudeRevit/releases/latest) · [Install](#install-for-users) · [Structural workflows](docs/structural-workflows.md)
+**English** · [Русский](README.ru.md) · [Download](https://github.com/debug23win/ClaudeRevit/releases/latest) · [Install](#install-for-users) · [Structural workflows](docs/structural-workflows.md) · [Steel Tools 5.1 preview (RU)](docs/steel-tools.ru.md)
 
 Chat pane and MCP server for **Autodesk Revit 2025, 2026 and 2027** on Windows. Inspect the live model, build elements, check clashes, prepare schedules and issue drawings. Connect Codex or Claude Code via MCP, or choose an API provider. Available commands depend on Revit version, installed extensions and enabled tool groups.
 
