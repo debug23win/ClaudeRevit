@@ -51,6 +51,7 @@ public class MirrorElements : IRevitTool
         var ex = ToolInput.RequiredDouble(input, "line_end_x");
         var ey = ToolInput.RequiredDouble(input, "line_end_y");
         var copy = !input.TryGetValue("copy", out var c) || c.ValueKind != JsonValueKind.False;
+        if(copy) ReplicateNode.Guard(doc,ids);
 
         var lineDir = new XYZ(ex - sx, ey - sy, 0);
         if (lineDir.IsZeroLength())

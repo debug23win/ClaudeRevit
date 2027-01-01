@@ -68,6 +68,7 @@ public class CreateLinearArray : IRevitTool
             ?? throw new InvalidOperationException("No active view.");
 
         var id = new ElementId(ToolInput.RequiredLong(input, "element_id"));
+        ReplicateNode.Guard(doc,[id]);
         if (doc.GetElement(id) == null)
             throw NameResolve.MissingId(id.Value);
 

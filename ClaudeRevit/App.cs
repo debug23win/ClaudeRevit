@@ -271,6 +271,7 @@ public class App : IExternalApplication
             ToolRegistry.Instance.Register(new InspectStructuralCapabilities());
             ToolRegistry.Instance.Register(new PlanTrussLayout());
             ToolRegistry.Instance.Register(new UpsertConnectionNode());
+            ToolRegistry.Instance.Register(new ReplicateNode());
             ToolRegistry.Instance.Register(new StructuralAudit());
             ToolRegistry.Instance.Register(new GetConnectionNode());
             ToolRegistry.Instance.Register(new ValidateConnectionNode());

@@ -49,6 +49,7 @@ public class ArrayElements : IRevitTool
         var ids = ToolInput.RequiredArray(input, "element_ids").EnumerateArray()
             .Select(e => new ElementId(e.GetInt64())).ToList();
 
+        ReplicateNode.Guard(doc,ids);
         var count = ToolInput.RequiredInt(input, "count");
         if (count < 2) throw new InvalidOperationException("count must be at least 2.");
 

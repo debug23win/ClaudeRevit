@@ -44,6 +44,7 @@ public class CopyElements : IRevitTool
             .Select(e => new ElementId(e.GetInt64()))
             .ToList();
 
+        ReplicateNode.Guard(doc,ids);
         var dx = input.TryGetValue("dx_ft", out var x) ? x.GetDouble() : 0.0;
         var dy = input.TryGetValue("dy_ft", out var y) ? y.GetDouble() : 0.0;
         var dz = input.TryGetValue("dz_ft", out var z) ? z.GetDouble() : 0.0;
