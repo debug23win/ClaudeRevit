@@ -27,6 +27,50 @@ public static class NativeAcceptance
         if (result != ExternalEventRequest.Accepted) { _pending = null; throw new InvalidOperationException("ExternalEvent: " + result); }
         return "queued";
     }
+    private static object StructuralPaths(UIApplication app)
+    {
+        var doc=app.Application.NewProjectDocument(UnitSystem.Metric);
+        try
+        {
+            Target(doc);
+            var type=typeof(IRevitTool).Assembly.GetType("ClaudeRevit.Tools.StructuralAudit",true)!;
+            var audit=(IRevitTool)Activator.CreateInstance(type,true)!;
+            long Box(BuiltInCategory category,double x,double z)
+            {
+                var shape=DirectShape.CreateElement(doc,new ElementId(category));
+                XYZ[] p=[new(x,0,z),new(x+1,0,z),new(x+1,1,z),new(x,1,z)];
+                var loop=new CurveLoop();
+                for(int i=0;i<4;i++)loop.Append(Line.CreateBound(p[i],p[(i+1)%4]));
+                shape.SetShape(new List<GeometryObject>{GeometryCreationUtilities.CreateExtrusionGeometry([loop],XYZ.BasisZ,1)});
+                return shape.Id.Value;
+            }
+            using var tx=new Transaction(doc,"QA bearing");
+            tx.Start();
+            var root=Box(BuiltInCategory.OST_StructuralFoundation,0,0);
+            var post=Box(BuiltInCategory.OST_StructuralColumns,0,1);
+            var rib=Box(BuiltInCategory.OST_StructuralFraming,0,2);
+            var finish=Box(BuiltInCategory.OST_StructuralFoundation,4,0);
+            var unsupported=Box(BuiltInCategory.OST_StructuralColumns,4,1);
+            var footing=Box(BuiltInCategory.OST_StructuralFoundation,8,0);
+            var gap=Box(BuiltInCategory.OST_StructuralColumns,8,1+.25/304.8);
+            if(tx.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Failed to create QA solids.");
+            int Views()=>new FilteredElementCollector(doc).OfClass(typeof(View3D)).GetElementCount();
+            int count=Views();
+            var raw=audit.Execute(new Dictionary<string,JsonElement>{
+                ["element_ids"]=JsonSerializer.SerializeToElement(new[]{root,post,rib,finish,unsupported,footing,gap}),
+                ["finish_ids"]=JsonSerializer.SerializeToElement(new[]{finish}),
+                ["create_view"]=JsonSerializer.SerializeToElement(true)
+            },app);
+            using var data=JsonDocument.Parse(raw);
+            var rows=data.RootElement.GetProperty("rows").EnumerateArray().ToDictionary(r=>r.GetProperty("id").GetInt64(),r=>r.GetProperty("next_support"));
+            if(rows[post].GetInt64()!=root||rows[rib].GetInt64()!=post||
+               rows[unsupported].ValueKind!=JsonValueKind.Null||rows[gap].ValueKind!=JsonValueKind.Null||Views()!=count)
+                throw new InvalidOperationException("Invalid support or leaked review view: "+raw);
+            return new{passed=true,report=data.RootElement.Clone()};
+        }
+        finally{Target(null);doc.Close(false);}
+    }
+
     private sealed class Handler : IExternalEventHandler
     {
         public string GetName() => "ClaudeRevit native acceptance (disposable documents only)";
@@ -69,6 +113,7 @@ public static class NativeAcceptance
                 else if (action == "bore") result = GeometryFixtures.Bore(app,root);
                 else if (action == "reference_placement") result = GeometryFixtures.ReferencePlacement(app,root);
                 else if (action == "schedule_forms") result = SyntheticFixtures.ScheduleForms(app,root);
+                else if (action == "structural_paths") result = StructuralPaths(app);
                 else if (action == "review_fixes") result = ReviewFixtures.Run(app);
                 else if (action == "template_probe")
                 {

@@ -1,6 +1,7 @@
 # Build output
 bin/
 obj/
+*_wpftmp.csproj
 *.user
 *.suo
 .vs/
