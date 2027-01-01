@@ -11,9 +11,13 @@ public static class StandardKnowledge
 {
     // A posted modal command can block all later Revit work in the same round.
     public static bool RequiresSeparateRound(string name) =>
-        name is "run_modplus_command" or "run_bimstarter_command" or "plugin_dialog" or "review_parameters";
+        name is "run_modplus_command" or "run_bimstarter_command" or "plugin_dialog" or "review_parameters" or "start_design_review" or "replicate_connection_node";
 
     public const string AgentRules =
+        "For structural changes use project_checkpoint create before and compare after. Audit scoped gravity paths with audit_structural_connectivity. Check actual hosts, orientations and sheet regressions. "+
+        "Use structural_joint for prototypes and details. Review views with the engineer, then replicate_connection_node only with a fresh preview. Never bypass human approval using UI automation, scripts or batch tools. "+
+        "For independent Codex review use start_design_review with consent, then analysis_jobs brief. Any veto, stale or incomplete review blocks issue. Pass the accepted review_job_id to kr_issue. "+
+        "For shells and tendons see create_spatial_structure. frame_exchange uses externally calculated planar frames. Check external results and assumptions independently. "+
         "For a whole sheet, fix_drawing rule=auto previews bounded repairs and checks rendered output. Inspect the image and warnings before approval. Re-export stale_since_export PDFs. " +
         "Use project_data query with next_after_id as after_id and expected_revision for long scans. For facts pass next_cursor as cursor, without offset. Full verify is expensive. Enable analysis_jobs auto_recover only on request. " +
         "check_beam is limited to isolated simply supported horizontal beams with engineer-provided UDL, material and section inputs. Never infer certification or execute external files automatically. " +

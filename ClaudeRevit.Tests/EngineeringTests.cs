@@ -23,4 +23,15 @@ public class EngineeringTests
         Assert.True(ProjectSchedules.Missing(" — "));
         Assert.False(ProjectSchedules.Missing("0,00"));
     }
+    [Fact] public void VetoStalenessAndDuplicateRolesBlockIssue()
+    {
+        var votes=new[]{"model","quantities","drawing"}.Select(role=>new ReviewVote(role,"pass","checked")).ToArray();
+        Assert.True(ReviewVote.Accepted(votes,true,false));
+        Assert.False(ReviewVote.Accepted(votes,true,true));
+        Assert.False(ReviewVote.Accepted(votes,false,false));
+        Assert.False(ReviewVote.Accepted([votes[0],votes[0],votes[1]],true,false));
+        votes[2]=votes[2] with {Decision="veto"};
+        Assert.False(ReviewVote.Accepted(votes,true,false));
+        Assert.Throws<ArgumentException>(()=>ReviewVote.Parse("model","{\"decision\":\"pass\",\"evidence\":\"\"}"));
+    }
 }

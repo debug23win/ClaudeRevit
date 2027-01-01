@@ -24,7 +24,7 @@ public sealed class AnalysisJobs : IRevitTool
     public bool RequiresTransaction => false;
     public string Execute(IReadOnlyDictionary<string, JsonElement> input, UIApplication app) => throw new ToolInputException("Use outside batches.");
 
-    internal sealed class Job(string document, string root, AnalysisStep[] steps, bool recover=false)
+    internal sealed class Job(string document, string root, AnalysisStep[] steps, bool recover=false, McpAgentSelection? reviewers=null)
     {
         public readonly string Id = Guid.NewGuid().ToString("N");
         public readonly string Document = document;
@@ -35,7 +35,10 @@ public sealed class AnalysisJobs : IRevitTool
         public int Replans, Retries;
         internal string Pending=>Path.Combine(Root, Id+".pending");
         private readonly object?[] briefs = new object?[100];
-        public object Report() => new { job=Snapshot(), evidence=briefs.Take(Done).ToArray(), usable=Finished && !Stale && Stage=="completed" };
+        internal readonly long ReviewVersion=WritePlans.Version(document);
+        private ReviewVote[] votes=[];
+        internal bool Accepted=>reviewers!=null&&Finished&&Stage=="completed"&&ReviewVote.Accepted(votes,true,Stale);
+        public object Report() => new { job=Snapshot(),votes,accepted=Accepted, evidence=briefs.Take(Done).ToArray(), usable=Finished && !Stale && Stage=="completed" };
         public volatile int Done;
         public volatile bool Paused, Finished, Stale;
         private volatile bool armed=recover;
@@ -87,6 +90,8 @@ public sealed class AnalysisJobs : IRevitTool
             try
             {
                 var plan=new List<AnalysisStep>(steps);
+                var packets=new Dictionary<string,System.Text.StringBuilder>();
+                var incomplete=new HashSet<string>();
                 while(Done<plan.Count)
                 {
                     while (Paused) await Task.Delay(300, token);
@@ -117,11 +122,36 @@ public sealed class AnalysisJobs : IRevitTool
                     await File.WriteAllTextAsync(path+".tmp",raw,token);
                     File.Move(path+".tmp",path,true);
                     using (var data = JsonDocument.Parse(raw))
-                        briefs[Done] = AnalysisPlan.Brief(step, data.RootElement, Done+1);
+                        {
+                        var row=data.RootElement;
+                        briefs[Done] = AnalysisPlan.Brief(step, row, Done+1);
+                        if(reviewers!=null)
+                        {
+                            var role=AnalysisPlan.Specialist(step);
+                            if(!packets.TryGetValue(role,out var buffer))packets[role]=buffer=new();
+                            if(buffer.Length+raw.Length>48000||
+                                new[]{"next_offset","next_cursor","next_finding_offset","next_after_id"}.Any(k=>row.TryGetProperty(k,out var v)&&v.ValueKind!=JsonValueKind.Null)||
+                                new[]{"stale","truncated"}.Any(k=>row.TryGetProperty(k,out var v)&&v.ValueKind==JsonValueKind.True)||
+                                role=="drawing"&&(row.GetProperty("count").GetInt32()!=0||row.GetProperty("incomplete_checks").GetInt32()!=0))
+                                incomplete.Add(role);
+                            else buffer.AppendLine($"Step {Done+1}: {raw}");
+                        }
+                    }
                     Done++;
                     await Task.Delay(50, token);
                 }
                 if(Stale)throw new InvalidOperationException("Model changed. Restart.");
+                if(reviewers!=null)
+                {
+                    Stage="Независимая проверка Codex";
+                    Interlocked.Exchange(ref Last,Environment.TickCount64);
+                    var tasks=packets.Select(p=>incomplete.Contains(p.Key)
+                        ?Task.FromResult(new ReviewVote(p.Key,"incomplete","Findings, pagination or evidence over 48000 characters. Inspect raw steps."))
+                        :DesignReview.Review(p.Key,p.Value.ToString(),reviewers,token));
+                    votes=await Task.WhenAll(tasks);
+                    token.ThrowIfCancellationRequested();
+                    if(Stale)throw new InvalidOperationException("Review expired.");
+                }
                 Stage = "completed";
             }
             catch (OperationCanceledException) { Stage = token.IsCancellationRequested ? "cancelled" : "timeout"; }
@@ -168,9 +198,10 @@ public sealed class AnalysisJobs : IRevitTool
     }
     internal static void Close(string key)
     {
+        DesignReview.Close(key);
         foreach (var job in List(key)) if (Jobs.TryRemove(job.Id, out _)) job.Cancel();
     }
-    internal static string Control(string key, IReadOnlyDictionary<string, JsonElement> input)
+    internal static string Control(string key, IReadOnlyDictionary<string, JsonElement> input,bool independent=false)
     {
         var session = DocumentSessions.Current;
         if (key == "none" || session.DocumentKey != key || BenchmarkRunner.IsRunning || ToolDispatcher.ForceSuppress)
@@ -196,7 +227,7 @@ public sealed class AnalysisJobs : IRevitTool
             {
                 if (Jobs.Values.Count(j => !j.Finished) >= 3) throw new ToolInputException("Three jobs are already active.");
                 bool armed=ToolInput.Flag(input,"auto_recover");
-                var job = new Job(key, root, steps, armed);
+                var job = new Job(key, root, steps, armed, independent?SettingsStore.GetAgentSelection("codex"):null);
                 ConversationWorkspace.AtomicWrite(Path.Combine(root, job.Id + ".plan"), plan.GetRawText());
                 Jobs[job.Id] = job;
                 if(armed)

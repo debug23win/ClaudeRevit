@@ -17,6 +17,7 @@ public sealed class KrIssue : IRevitTool
     public InputSchema InputSchema=>NativeToolUtil.Schema(new()
     {
         ["sheet_ids"]=NativeToolUtil.Array("integer","1..50 unique sheet IDs in issue order"),
+        ["review_job_id"]=NativeToolUtil.Field("string","Latest successful start_design_review ID when reviewed."),
         ["output_folder"]=NativeToolUtil.Field("string","Absolute local parent folder"),
         ["expected_scale"]=NativeToolUtil.Field("integer","Optional plan and section scale"),
         ["required_fields"]=NativeToolUtil.Array("string","Required sheet or title block fields"),
@@ -45,6 +46,7 @@ public sealed class KrIssue : IRevitTool
         var sheets=ids.Select(id=>(ViewSheet)doc.GetElement(id)).Select((s,i)=>new {page=i+1,id=s.Id.Value,number=s.SheetNumber,name=s.Name,uid=s.UniqueId}).ToArray();
         var scheduleUids=new HashSet<string>();
         var blockers=new List<string>();
+        var review=DesignReview.Gate(key,ids,NativeToolUtil.Text(input,"review_job_id"),blockers);
         foreach(var id in ids)
         {
             ToolContext.ThrowIfCancelled();
@@ -70,7 +72,7 @@ public sealed class KrIssue : IRevitTool
             counts[category.ToString()]=collector.OfCategory(category).WhereElementIsNotElementType().GetElementCount();
         }
         var manifest=new {project=doc.Title,utc=DateTime.UtcNow,sheets,host_instance_counts=counts,
-            schedules=scheduleUids.Count,blockers,audit=report,visual_review_required=true,
+            schedules=scheduleUids.Count,review,blockers,audit=report,visual_review_required=true,
             scope="Host document. Review schedule quantities, clashes, reinforcement, load calculations and printed pages separately."};
         if(blockers.Count!=0)return Json.Serialize(new {ok=false,error="Preflight blocked",manifest});
         if(preview)return Json.Serialize(new {preview,manifest});
