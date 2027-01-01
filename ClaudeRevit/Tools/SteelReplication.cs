@@ -140,7 +140,7 @@ internal sealed class ReplicateSteelConnections:IRevitTool
             if(!occupied.Add(Position(ids,at)))throw new ToolInputException("Duplicate or occupied joint position.");
             return (ids,at);
         }).ToArray();
-        if(!preview)SteelSolutions.Confirm($"Тиражировать {solution.Name} на {targets.Length} позиций?", $"{doc.Title}\n{solution.Evidence}\nПрототип {source.Id}, проверил {solution.Reviewer}. Проверьте применимость решения и нагрузки.");
+        if(!preview)SteelSolutions.Confirm($"Тиражировать {solution.Name} на {targets.Length} позиций?", $"{doc.Title}\n{solution.Evidence}\nПрототип {source.Id}, проверил {solution.Reviewer}.\nID элементов по позициям: {string.Join("; ",targets.Select(t=>string.Join(",",t.ids.Select(id=>id.Value))))}. Проверьте применимость решения и нагрузки.");
         var created=new List<StructuralConnectionHandler>();
         var checks=new List<object>();
         var result=Commit(doc,"Replicate steel connections",preview,()=>{
@@ -160,7 +160,9 @@ internal sealed class ReplicateSteelConnections:IRevitTool
                 SteelPlacement.CheckTarget(h,targets[i].ids,type,targets[i].at);
                 var check=SteelGeometry.Inspect(h,solution.Edge);
                 var match=check.Bodies.Select(b=>(b.Category,b.VolumeMm3)).Order().SequenceEqual(audit.Bodies.Select(b=>(b.Category,b.VolumeMm3)).Order());
-                if(check.Blocked||!match||check.Edges.Length!=audit.Edges.Length||h.OverrideTypeParams)
+                if(check.Blocked||!match||!SteelRules.SameEdges(
+                    audit.Edges.Select(e=>(e.DiameterMm,e.AxisToEdgeMm)),
+                    check.Edges.Select(e=>(e.DiameterMm,e.AxisToEdgeMm)))||h.OverrideTypeParams)
                     throw new ToolInputException($"Target {i+1} failed geometry validation. Batch rolled back.");
                 checks.Add(new{target=i+1,members=targets[i].ids.Select(id=>id.Value),solids=check.Bodies.Length,check.Edges});
             }

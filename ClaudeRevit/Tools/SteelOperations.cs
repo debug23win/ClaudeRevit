@@ -31,7 +31,7 @@ internal static class SteelPlacement
     }
     public static void CheckTarget(StructuralConnectionHandler h,List<ElementId> ids,ElementId type,int? end)
     {
-        if(h.GetFailed()||!h.IsDetailed()||h.GetTypeId()!=type||!ids.ToHashSet().SetEquals(h.GetConnectedElementIds())||
+        if(h.GetFailed()||!h.IsDetailed()||h.GetTypeId()!=type||!ids.SequenceEqual(h.GetConnectedElementIds())||
             (end.HasValue&&h.SingleElementEndIndex!=end))
             throw new ToolInputException("Connection failed or changed type, members or end. Rolled back.");
     }

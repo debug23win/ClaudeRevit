@@ -10,6 +10,17 @@ namespace ClaudeRevit.Tools;
 
 internal static class SteelGeometry
 {
+    private readonly record struct Shaft(string Part, double X,double Y,double Z,double Dx,double Dy,double Dz)
+    {
+        public static Shaft From(string key, CylindricalFace face)
+        {
+            var n=face.Axis.Normalize();
+            var point=face.Origin-n*face.Origin.DotProduct(n);
+            if((Math.Abs(n.X)>1e-8?n.X:Math.Abs(n.Y)>1e-8?n.Y:n.Z)<0)n=-n;
+            return new(key,Math.Round(point.X,6),Math.Round(point.Y,6),Math.Round(point.Z,6),
+                Math.Round(n.X,8),Math.Round(n.Y,8),Math.Round(n.Z,8));
+        }
+    }
     internal sealed record Body(string Category,string Key,double VolumeMm3,double[] CenterMm,double[] ExtentMm,int Faces);
     internal sealed record EdgeCheck(string Plate,string Fastener,double[] PositionMm,double DiameterMm,double AxisToEdgeMm,double ClearMm,string Status);
     internal sealed record Audit(long Id,long TypeId,bool Failed,Body[] Bodies,EdgeCheck[] Edges,string[] Missing,int Fasteners,int Unchecked)
@@ -97,6 +108,8 @@ internal static class SteelGeometry
         var plates=new List<(string Id,PlanarFace Face,CurveLoop Rim,XYZ Middle)>();
         var cylinders=new List<(string Id,CylindricalFace Face,double Min,double Max)>();
         var fasteners=new HashSet<string>();
+        var axes=new HashSet<Shaft>();
+        var measured=new HashSet<Shaft>();
         double[] Rounded(XYZ p)=>Mm(p).Select(n=>Math.Round(n,3)).ToArray();
         foreach(var part in h.GetSubelements().Where(MaterialPart))
         {
@@ -128,10 +141,12 @@ internal static class SteelGeometry
                     using var mesh=c.Triangulate();
                     var heights=mesh.Vertices.Select(v=>v.DotProduct(axis)).ToArray();
                     if(heights.Length==0)continue;
+                    axes.Add(Shaft.From(key,c));
                     cylinders.Add((key,c,heights.Min(),heights.Max()));
                 }
             }
         }
+        foreach(var key in fasteners.Except(axes.Select(a=>a.Part)))missing.Add(key);
         var edges=new Dictionary<(string,string,long,long,long),EdgeCheck>();
         foreach(var (plate,face,rim,middle) in plates)
         {
@@ -142,9 +157,12 @@ internal static class SteelGeometry
                 ToolContext.ThrowIfCancelled();
                 var axis=shaft.Axis.Normalize();
                 if(Math.Abs(axis.DotProduct(face.FaceNormal))<.9999)continue;
-                double height=middle.DotProduct(axis);
+                var normal=face.FaceNormal;
+                var direction=axis.DotProduct(normal);
+                var offset=(middle-shaft.Origin).DotProduct(normal)/direction;
+                double height=shaft.Origin.DotProduct(axis)+offset;
                 if(height<min-1e-5||height>max+1e-5)continue;
-                var center=shaft.Origin+axis*(face.Origin-shaft.Origin).DotProduct(axis);
+                var center=shaft.Origin+axis*((face.Origin-shaft.Origin).DotProduct(normal)/direction);
                 var pos=Rounded(center);
                 var index=(plate,key,(long)Math.Round(pos[0]*100),(long)Math.Round(pos[1]*100),(long)Math.Round(pos[2]*100));
                 double diameter=2*shaft.get_Radius(0).GetLength()*Units.MmPerFoot;
@@ -159,11 +177,11 @@ internal static class SteelGeometry
                     if(distance<diameter*.5+minimum)missing.Add(key);
                     continue;
                 }
+                measured.Add(Shaft.From(key,shaft));
                 edges[index]=new(plate,key,pos,diameter,distance,distance-diameter/2,SteelRules.Edge(distance,diameter,minimum));
             }
         }
-        var tested=edges.Values.Select(e=>e.Fastener).ToHashSet();
         return new(h.Id.Value,h.GetTypeId().Value,h.GetFailed(),bodies.ToArray(),edges.Values.ToArray(),missing.ToArray(),
-            fasteners.Count,fasteners.Count(f=>!tested.Contains(f)));
+            axes.Count,SteelRules.UncheckedAxes(axes,measured));
     }
 }

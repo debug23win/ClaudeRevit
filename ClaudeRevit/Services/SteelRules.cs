@@ -17,6 +17,19 @@ internal static class SteelRules
             throw new ArgumentException("Choose top or bottom on a non-horizontal column.");
         return (startZ>endZ)==(end=="top")?0:1;
     }
+    // Compare the complete multiset, including repeated bolts. Revit coordinates may
+    // differ by tiny amounts after rotation or translation of the same connection.
+    internal static bool SameEdges(IEnumerable<(double Diameter,double Distance)> source,
+        IEnumerable<(double Diameter,double Distance)> target)
+    {
+        static (double,double) Key((double Diameter,double Distance) e)
+            => (Math.Round(e.Diameter,3),Math.Round(e.Distance,3));
+        return source.Select(Key).Order().SequenceEqual(target.Select(Key).Order());
+    }
+
+    internal static int UncheckedAxes<T>(IEnumerable<T> expected,IEnumerable<T> measured)
+        =>expected.Except(measured).Count();
+
     internal static string Edge(double distance,double diameter,double minimum)
     {
         if(!double.IsFinite(distance+diameter+minimum)||diameter<=0||minimum<0)return "unknown";

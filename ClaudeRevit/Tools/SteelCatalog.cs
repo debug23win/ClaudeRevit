@@ -28,7 +28,7 @@ internal static class SteelCatalog
     {
         var key=DocKey.For(doc);
         if(Sessions.TryGetValue(key,out var old)&&!refresh&&old.Stamp!=0&&Environment.TickCount64-old.Stamp<30000)
-            return old.Profiles.Where(File.Exists).ToArray();
+            return old.Profiles; // Validate only selected files before loading.
         var roots=doc.Application.GetLibraryPaths().Values.Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "Autodesk","RVT "+doc.Application.VersionNumber,"Libraries"));
         var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -69,7 +69,8 @@ internal sealed class LoadSteelProfiles:IRevitTool
         var files=SteelCatalog.Profiles(doc,ToolInput.Flag(input,"refresh"));
         if(!input.TryGetValue("profiles",out var rows))
         {
-            var matches=files.Where(f=>f.Contains(Text(input,"search"),StringComparison.OrdinalIgnoreCase)).ToList();
+            var search=Text(input,"search");
+            var matches=files.Where(f=>f.Contains(search,StringComparison.OrdinalIgnoreCase)).ToList();
             return JsonSerializer.Serialize(new{total=matches.Count,paths=matches.Skip(Math.Max(0,ToolInput.OptionalInt(input,"offset")??0)).Take(100)});
         }
         if(rows.GetArrayLength() is <1 or >30)throw new ToolInputException("1..30 profiles required.");

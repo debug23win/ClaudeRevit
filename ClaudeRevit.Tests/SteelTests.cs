@@ -6,6 +6,23 @@ namespace ClaudeRevit.Tests;
 public class SteelTests
 {
     [Fact]
+    public void OneMeasuredBoltCannotClearWholeGroup()
+    {
+        var axes = new[] { ("A",1), ("A",1), ("A",2) };
+        Assert.Equal(1,SteelRules.UncheckedAxes(axes,[("A",1)]));
+        Assert.Equal(0,SteelRules.UncheckedAxes(axes,[("A",2),("A",1)]));
+    }
+
+    [Fact]
+    public void ReplicasMustRetainDiametersAndDistances()
+    {
+        (double,double)[] reference = [(16,25),(20,30),(16,25)];
+        Assert.True(SteelRules.SameEdges(reference,[(20,30),(16,25.00001),(16,25)]));
+        Assert.False(SteelRules.SameEdges(reference,[(16,30),(20,25),(16,25)]));
+        Assert.False(SteelRules.SameEdges(reference,[(16,25),(20,30)]));
+    }
+
+    [Fact]
     public void CanopyAnchorBreakout()
     {
         var distance=(202-200)/2d;
