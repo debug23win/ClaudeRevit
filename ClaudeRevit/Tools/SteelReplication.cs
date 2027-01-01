@@ -31,7 +31,7 @@ internal sealed class SteelSolutions:IRevitTool
     internal sealed record Solution(string Name,string Joint,string Evidence,string Reviewer,DateTime Utc,double Edge,string Stamp);
     internal static IEnumerable<Solution> All(Document doc)
     {
-        var schema=Schema.Lookup(Key);
+        var schema=Autodesk.Revit.DB.ExtensibleStorage.Schema.Lookup(Key);
         if(schema==null)yield break;
         foreach(DataStorage store in new FilteredElementCollector(doc).OfClass(typeof(DataStorage)))
         {
@@ -77,7 +77,7 @@ internal sealed class SteelSolutions:IRevitTool
         {
             Confirm($"Согласовать узел {name} для тиражирования?",$"{doc.Title} · ID {joint.Id}\n{design}\nОтступ от оси до края ≥ {minimum} мм. Проверьте расчёт и виды узла.");
             Commit(doc,"Approve steel prototype",false,()=>{
-                var schema=Schema.Lookup(Key);
+                var schema=Autodesk.Revit.DB.ExtensibleStorage.Schema.Lookup(Key);
                 if(schema==null)
                 {
                     var builder=new SchemaBuilder(Key);

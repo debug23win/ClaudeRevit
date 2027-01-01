@@ -333,6 +333,8 @@ public class App : IExternalApplication
             ToolRegistry.Instance.Register(new CreateFabricArea());
             ToolRegistry.Instance.Register(new CreateFabricSheet());
             ToolRegistry.Instance.Register(new GetSteelConnections());
+            ToolRegistry.Instance.Register(new SteelJointImages());
+            ToolRegistry.Instance.Register(new DetectSteelJoints());
             ToolRegistry.Instance.Register(new SteelSolutions());
             ToolRegistry.Instance.Register(new ReplicateSteelConnections());
             ToolRegistry.Instance.Register(new CreateSteelBase());

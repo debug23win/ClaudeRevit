@@ -14,6 +14,8 @@ public static class StandardKnowledge
         name is "run_modplus_command" or "run_bimstarter_command" or "plugin_dialog" or "review_parameters" or "start_design_review" or "replicate_connection_node" or "replicate_steel_connections" or "steel_solution_library";
 
     public const string AgentRules =
+        "For steel use detect_steel_joints then load_steel_profiles and load_steel_connections. Create a single create_steel_base prototype or structural_joint. Inspect get_steel_joint_parameters before edit_steel_joint, use exact native provider keys. "+
+        "Check audit_steel_connections with engineer-supplied min_edge_mm, check_clashes geometry_mode=steel_fabrication and steel_joint_images. Obtain engineer approval via steel_solution_library before replicate_steel_connections. Never automate approval. "+
         "For structural changes use project_checkpoint create before and compare after. Audit scoped gravity paths with audit_structural_connectivity. Check actual hosts, orientations and sheet regressions. "+
         "Use structural_joint for prototypes and details. Review views with the engineer, then replicate_connection_node only with a fresh preview. Never bypass human approval using UI automation, scripts or batch tools. "+
         "For independent Codex review use start_design_review with consent, then analysis_jobs brief. Any veto, stale or incomplete review blocks issue. Pass the accepted review_job_id to kr_issue. "+
