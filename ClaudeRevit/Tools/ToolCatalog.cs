@@ -23,6 +23,7 @@ public static class ToolCatalog
     public static string CategoryOf(IRevitTool tool)
     {
         var n = tool.GetType().Name;
+        if(n == "AutoDetailView") return "Annotation";
         if(n == "StructuralJoint") return "Modeling";
         if(n == "DrawingCheckpoint") return "Documentation";
         if(n == "ReplicateNode") return "Modeling";
