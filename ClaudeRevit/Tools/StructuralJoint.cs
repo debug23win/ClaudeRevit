@@ -37,7 +37,7 @@ internal sealed class StructuralJoint : IRevitTool
         var d=new XYZ(r,r,r);
         using var outline=new Outline(center-d,center+d);
         var nearby=new FilteredElementCollector(doc).WhereElementIsNotElementType().Excluding(ids)
-            .WherePasses(new BoundingBoxIntersectsFilter(outline)).ToElementIds().Take(201).ToList();
+            .WherePasses(new BoundingBoxIntersectsFilter(outline)).Take(201).Select(e=>e.Id).ToList();
         var members=ids.Select(id=>NativeToolUtil.Element(doc,id.Value)).ToList();
         bool preview=Preview(input);
         if(action is "plan" or "audit")
@@ -52,6 +52,7 @@ internal sealed class StructuralJoint : IRevitTool
         }
         if(action=="details")
         {
+            if(!ToolPolicy.IsEnabled(new CreateSection()))throw new ToolInputException("Views disabled.");
             var result=Commit(doc,"Joint views",preview,()=>{
                 var types=new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().ToList();
                 var section=types.First(t=>t.ViewFamily==ViewFamily.Section).Id;

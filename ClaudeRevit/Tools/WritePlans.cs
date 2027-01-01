@@ -69,6 +69,8 @@ internal static class WritePlans
         if (isPreview)
         {
             foreach (var old in Plans.Where(kv => DateTime.UtcNow - kv.Value.Utc > Lifetime).Select(kv => kv.Key).ToList()) Plans.TryRemove(old, out _);
+            if(Plans.Count>=1024)
+                foreach(var expired in Plans.OrderBy(p=>p.Value.Utc).Take(128))Plans.TryRemove(expired.Key,out _);
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
             Plans[token] = new(documentKey, tool, InputHash(input), Version(documentKey), changes.Added, changes.Modified, changes.Deleted, DateTime.UtcNow);
             obj["plan_token"] = token;

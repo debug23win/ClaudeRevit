@@ -57,6 +57,7 @@ internal sealed class StructuralAudit : IRevitTool
         var edges=new List<(long,long)>();
         var evidence=new List<object>();
         var shift=Transform.CreateTranslation(-XYZ.BasisZ*dz);
+        var halfShift=Transform.CreateTranslation(-XYZ.BasisZ*(dz*.5));
         var cache=new Dictionary<int,List<Solid>>();
         int pairs=0;
         for(int i=0;i<ids.Count;i++)
@@ -75,14 +76,15 @@ internal sealed class StructuralAudit : IRevitTool
                 }
                 return parts;
             }
-            var solids=Solids(i);
+            List<Solid>? solids=null;
             foreach(int j in index.Find(b with {Z=b.Z-dz}))
             {
                 if(i==j||boxes[j].Z>=b.Z||boxes[j].W>b.W)continue;
                 ToolContext.ThrowIfCancelled();
                 if(++pairs>12000) throw new ToolInputException("Too many candidate pairs. Reduce scope.");
                 var lower=ids[j].Value;
-                double overlap=0,probe=0;
+                double overlap=0,probe=0,half=0;
+                solids??=Solids(i);
                 var others=Solids(j);
                 bool unknown=solids.Count==0||others.Count==0;
                 try
@@ -90,14 +92,23 @@ internal sealed class StructuralAudit : IRevitTool
                     foreach(var s in solids)
                     {
                         using var moved=SolidUtils.CreateTransformed(s,shift);
-                        foreach(var t in others){overlap+=Volume(s,t);probe+=Volume(moved,t);}
+                        using var midway=SolidUtils.CreateTransformed(s,halfShift);
+                        foreach(var t in others)
+                        {
+                            ToolContext.ThrowIfCancelled();
+                            overlap+=Volume(s,t);
+                            double full=Volume(moved,t);
+                            probe+=full;
+                            if(full>0)half+=Volume(midway,t);
+                        }
                     }
                 }
                 catch(Autodesk.Revit.Exceptions.InvalidOperationException){unknown=true;}
-                var state=unknown?"unknown":overlap>1e-9?"interference":probe<=1e-9?"no_vertical_contact":
-                    !eligible.Contains(lower)||!eligible.Contains(upper)?"excluded_or_layer_review":"potential_bearing";
+                double factor=Math.Pow(Units.MmPerFoot,3);
+                var (state,area,gap)=Engineering.Interface(unknown,eligible.Contains(lower)&&eligible.Contains(upper),
+                    overlap*factor,half*factor,probe*factor,mm);
                 if(state=="potential_bearing")edges.Add((upper,lower));
-                evidence.Add(new{upper,lower,state,probe_area_mm2=unknown?(double?)null:Math.Max(0,probe-overlap)/dz*Math.Pow(Units.MmPerFoot,2)});
+                evidence.Add(new{upper,lower,state,probe_area_mm2=area,estimated_gap_mm=gap});
             }
         }
         var paths=Engineering.Paths(roots,edges);
@@ -127,6 +138,6 @@ internal sealed class StructuralAudit : IRevitTool
             });
             if(!preview)view=result.Value;
         }
-        return JsonSerializer.Serialize(new{rows,evidence,roots,view,preview,mm,limitations="Vertical probe may bridge gaps. Area is approximate. Review arches, hangers, cantilevers, composite layers, analytical offsets and capacity separately."});
+        return JsonSerializer.Serialize(new{rows,evidence,roots,view,preview=preview&&ToolInput.Flag(input,"create_view"),mm,limitations="Vertical probe may bridge gaps. Area is approximate. Review arches, hangers, cantilevers, composite layers, analytical offsets and capacity separately."});
     }
 }

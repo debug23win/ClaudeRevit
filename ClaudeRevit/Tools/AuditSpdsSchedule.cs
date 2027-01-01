@@ -15,10 +15,11 @@ public sealed class AuditSpdsSchedule : IRevitTool
         var doc=NativeToolUtil.Doc(app);var s=NativeToolUtil.Element(doc,ToolInput.RequiredLong(input, "schedule_id")) as ViewSchedule??throw new ToolInputException("Not a native schedule.");
         double margin=ToolInput.OptionalDouble(input,"sheet_margin_mm")??5;if(!double.IsFinite(margin)||margin<0||margin>100)throw new ToolInputException("Margin must be 0..100 mm.");
         var body=s.GetTableData().GetSectionData(SectionType.Body);
+        var visibleFields=s.Definition.GetFieldOrder().Select(id=>s.Definition.GetField(id)).Where(f=>!f.IsHidden).ToArray();
         var columns=input.TryGetValue("required_columns",out var raw)
             ?raw.EnumerateArray().Select(x=>x.GetInt32()).Distinct().ToArray()
             :Enumerable.Range(1,body.NumberOfColumns).Where(i=>{
-                var visible=s.Definition.GetFieldOrder().Select(id=>s.Definition.GetField(id)).Where(f=>!f.IsHidden).ElementAtOrDefault(i-1);
+                var visible=visibleFields.ElementAtOrDefault(i-1);
                 var heading=visible?.ColumnHeading?.ToLowerInvariant()??"";
                 return heading.Contains("масс")||heading.Contains("обознач")||heading.Contains("mass")||heading.Contains("designation");
             }).ToArray();

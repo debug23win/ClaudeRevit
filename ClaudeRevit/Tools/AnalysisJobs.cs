@@ -57,6 +57,8 @@ public sealed class AnalysisJobs : IRevitTool
         public object Snapshot() => new
         {
             job_id = Id,
+            independent_review=reviewers!=null,
+            review_accepted=Accepted,
             stage = Stage,
             auto_recover = armed,
             replans = Replans,
@@ -122,17 +124,14 @@ public sealed class AnalysisJobs : IRevitTool
                     await File.WriteAllTextAsync(path+".tmp",raw,token);
                     File.Move(path+".tmp",path,true);
                     using (var data = JsonDocument.Parse(raw))
-                        {
+                    {
                         var row=data.RootElement;
                         briefs[Done] = AnalysisPlan.Brief(step, row, Done+1);
                         if(reviewers!=null)
                         {
                             var role=AnalysisPlan.Specialist(step);
                             if(!packets.TryGetValue(role,out var buffer))packets[role]=buffer=new();
-                            if(buffer.Length+raw.Length>48000||
-                                new[]{"next_offset","next_cursor","next_finding_offset","next_after_id"}.Any(k=>row.TryGetProperty(k,out var v)&&v.ValueKind!=JsonValueKind.Null)||
-                                new[]{"stale","truncated"}.Any(k=>row.TryGetProperty(k,out var v)&&v.ValueKind==JsonValueKind.True)||
-                                role=="drawing"&&(row.GetProperty("count").GetInt32()!=0||row.GetProperty("incomplete_checks").GetInt32()!=0))
+                            if(!ReviewVote.Complete(role,row,buffer.Length+raw.Length))
                                 incomplete.Add(role);
                             else buffer.AppendLine($"Step {Done+1}: {raw}");
                         }
@@ -165,7 +164,11 @@ public sealed class AnalysisJobs : IRevitTool
     internal static Job[] List(string doc) => Jobs.Values.Where(j => j.Document == doc).OrderByDescending(j => j.Last).ToArray();
     internal static void Changed(string key)
     {
-        foreach (var job in Jobs.Values.Where(j => j.Document == key)) job.Stale = true;
+        foreach (var job in Jobs.Values.Where(j => j.Document == key))
+        {
+            job.Stale = true;
+            if(!job.Finished&&job.Stage=="Независимая проверка Codex")job.Stop.CancelAsync();
+        }
     }
     // Only an explicitly armed, interrupted plan is eligible. Claim before dispatch
     // so reopening a crashing model cannot produce a permanent restart loop.

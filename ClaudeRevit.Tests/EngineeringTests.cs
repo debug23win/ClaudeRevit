@@ -34,4 +34,32 @@ public class EngineeringTests
         Assert.False(ReviewVote.Accepted(votes,true,false));
         Assert.Throws<ArgumentException>(()=>ReviewVote.Parse("model","{\"decision\":\"pass\",\"evidence\":\"\"}"));
     }
+    [Theory]
+    [InlineData(true,true,0,50,100,"unknown")]
+    [InlineData(false,false,0,50,100,"excluded_or_layer_review")]
+    [InlineData(false,true,1,50,100,"interference")]
+    [InlineData(false,true,0,0,0,"no_vertical_contact")]
+    [InlineData(false,true,0,0,10,"gap_or_curvature")]
+    [InlineData(false,true,0,40,90,"gap_or_curvature")]
+    [InlineData(false,true,0,50,100,"potential_bearing")]
+    public void InterfaceProbes(bool unknown,bool eligible,double overlap,double half,double full,string expected)
+    {
+        var result=Engineering.Interface(unknown,eligible,overlap,half,full,1);
+        Assert.Equal(expected,result.State);
+        if(expected=="potential_bearing")Assert.Equal(100d,result.Area);
+    }
+    [Theory]
+    [InlineData("model","{\"rows\":[]}",true)]
+    [InlineData("quantities","{\"rows\":[]}",false)]
+    [InlineData("quantities","{\"rows\":[1],\"stale\":true}",false)]
+    [InlineData("drawing","{\"count\":1,\"incomplete_checks\":0}",false)]
+    [InlineData("drawing","{\"count\":0,\"incomplete_checks\":0}",true)]
+    [InlineData("drawing","{\"count\":0,\"incomplete_checks\":1}",false)]
+    [InlineData("model","{\"rows\":[],\"next_cursor\":{}}",false)]
+    public void IncompleteEvidenceCannotPass(string role,string raw,bool complete)
+    {
+        using var data=System.Text.Json.JsonDocument.Parse(raw);
+        Assert.Equal(complete,ReviewVote.Complete(role,data.RootElement,raw.Length));
+        Assert.False(ReviewVote.Complete(role,data.RootElement,48001));
+    }
 }

@@ -1,4 +1,3 @@
-using System.IO;
 using System.Text.Json;
 using Anthropic.Models.Beta.Messages;
 using Autodesk.Revit.DB;

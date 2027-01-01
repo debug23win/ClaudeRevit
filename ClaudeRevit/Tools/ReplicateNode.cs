@@ -32,15 +32,20 @@ internal sealed class ReplicateNode : IRevitTool
     private static string Shape(Document doc,ConnectionSpec source)
     {
         var copy=JsonSerializer.Deserialize<ConnectionSpec>(JsonSerializer.Serialize(source,ConnectionSpec.Options),ConnectionSpec.Options)!;
+        double[]? first=null;
         foreach(var p in copy.Parts)
         {
             if(p.ElementId is long id)
             {
-                if(p.Parameters.Count!=0||p.RelativeTo!=null||p.FaceReference!=null||p.PointMm!=null)
+                if(p.FamilyTypeId!=null||p.AxisX!=null||p.OffsetMm!=null||p.Parameters.Count!=0||p.RelativeTo!=null||p.FaceReference!=null||p.PointMm!=null)
                     throw new ToolInputException("Reference hosts must be read-only.");
                 p.ElementId=NativeToolUtil.Element(doc,id).GetTypeId().Value;
             }
-            if(p.PointMm!=null)p.PointMm=[0,0,0];
+            if(p.PointMm!=null)
+            {
+                first??=p.PointMm;
+                p.PointMm=p.PointMm.Select((v,i)=>Math.Round(v-first[i],5)).ToArray();
+            }
             if(p.FaceReference!=null)p.FaceReference="face";
         }
         foreach(var r in copy.Rules)if(r.FaceReference!=null)r.FaceReference="face";
@@ -66,6 +71,16 @@ internal sealed class ReplicateNode : IRevitTool
         var views=Ids(ToolInput.RequiredArray(input,"review_views"),6).Select(id=>doc.GetElement(id) as View).ToList();
         if(views.Count!=6||views.Any(v=>v==null||v.IsTemplate)||views[3] is not ViewSection||views[4] is not View3D)
             throw new ToolInputException("Six different review views including section and 3D required.");
+        var bound=original.Bindings.Values.Select(b=>ConnectionNodes.Resolve(doc,b).Id).ToHashSet();
+        foreach(var view in views)
+        {
+            if(!FilteredElementCollector.IsViewValidForElementIteration(doc,view!.Id)||
+                !new FilteredElementCollector(doc,view.Id).WhereElementIsNotElementType().Any(e=>bound.Contains(e.Id)))
+                throw new ToolInputException("Each review view must show prototype elements.");
+        }
+        var directions=views.Take(3).Select(v=>v!.ViewDirection).ToArray();
+        if(directions.SelectMany((u,i)=>directions.Skip(i+1).Select(v=>Math.Abs(u.DotProduct(v)))).Any(dot=>dot>.01))
+            throw new ToolInputException("Front, side and top views must be orthogonal.");
         bool preview=Preview(input);
         if(!preview)
         {
@@ -79,6 +94,18 @@ internal sealed class ReplicateNode : IRevitTool
         using var group=new TransactionGroup(doc,"Checked node replication");
         group.Start();
         var keys=new List<string>();
+        var locations=new HashSet<(long,double,double,double)>();
+        void Remember(NodeRecord record)
+        {
+            foreach(var binding in record.Bindings.Values.Where(b=>b.Owned))
+            {
+                var part=ConnectionNodes.Resolve(doc,binding);
+                var p=ConnectionNodes.Frame(part).Origin;
+                if(!locations.Add((part.GetTypeId().Value,Math.Round(p.X,6),Math.Round(p.Y,6),Math.Round(p.Z,6))))
+                    throw new ToolInputException("Duplicate managed part at the same origin.");
+            }
+        }
+        Remember(original);
         foreach(var target in targets.EnumerateArray())
         {
             ToolContext.ReportProgress(keys.Count,targets.GetArrayLength(),"Проверка узлов");
@@ -88,7 +115,9 @@ internal sealed class ReplicateNode : IRevitTool
             var args=new Dictionary<string,JsonElement>{{"node_key",target.GetProperty("node_key")},{"spec",target.GetProperty("spec")},{"expected_revision",JsonSerializer.SerializeToElement(0)},{"preview",JsonSerializer.SerializeToElement(false)}};
             new UpsertConnectionNode().Execute(args,app);
             keys.Add(ToolInput.RequiredString(args,"node_key"));
-            Verify(doc,ConnectionNodes.Find(doc,keys.Last()).Record!);
+            var current=ConnectionNodes.Find(doc,keys.Last()).Record!;
+            Verify(doc,current);
+            Remember(current);
         }
         var final=ConnectionNodes.All(doc).ToDictionary(x=>x.Record.Key,x=>x.Record);
         foreach(var key in keys.Append(original.Key))Verify(doc,final[key]);
