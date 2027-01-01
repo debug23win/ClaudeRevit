@@ -166,7 +166,7 @@ public sealed class CheckClashes : IRevitTool
         return result;
     }
 
-    private static List<Solid> Solids(Element e)
+    internal static List<Solid> Solids(Element e)
     {
         var result = new List<Solid>();
         void Walk(GeometryElement? g, int depth)
