@@ -36,6 +36,7 @@ internal static class SteelBridge
         try{return method.Invoke(o is Type?null:o,args);}
         catch(TargetInvocationException e){throw new ToolInputException($"Steel {name}: {e.InnerException?.Message??e.Message}");}
     }
+    internal static bool GetFailed(this StructuralConnectionHandler joint)=>Invoke(joint,"GetFailed") is not false;
     public static List<PaletteItem> Palette()
     {
         var catalog=Property(Resolve("ConnectionTypesContainer"),"Instance");
@@ -72,7 +73,7 @@ internal static class SteelBridge
         Invoke(Resolve("Utils.SteelModelUtilities"),"SaveTo",filer,stream);
         if(stream.Length is <1 or >4194304)throw new ToolInputException("Invalid Steel parameter buffer.");
         var handle=GCHandle.Alloc(stream.GetBuffer(),GCHandleType.Pinned);
-        try{destination.SetDetailedParameters(handle.AddrOfPinnedObject(),checked((int)stream.Length),true);}
+        try{Invoke(destination,"SetDetailedParameters",handle.AddrOfPinnedObject(),checked((int)stream.Length),true);}
         finally{handle.Free();}
         return copy;
     }

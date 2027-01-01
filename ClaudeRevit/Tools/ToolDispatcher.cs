@@ -673,7 +673,7 @@ public class ToolDispatcher : IExternalEventHandler
                 {
                     using var created=JsonDocument.Parse(result);
                     var id=created.RootElement.GetProperty("id").GetInt64();
-                    if(boundDocument.GetElement(new ElementId(id)) is View3D view)app.ActiveUIDocument.RequestViewChange(view);
+                    if(boundDocument?.GetElement(new ElementId(id)) is View3D view)app.ActiveUIDocument?.RequestViewChange(view);
                 }
                 catch(Exception ex){Services.Log.Error("3D view activation",ex);}
             }

@@ -11,7 +11,7 @@ public static class StandardKnowledge
 {
     // A posted modal command can block all later Revit work in the same round.
     public static bool RequiresSeparateRound(string name) =>
-        name is "run_modplus_command" or "run_bimstarter_command" or "plugin_dialog" or "review_parameters" or "start_design_review" or "replicate_connection_node";
+        name is "run_modplus_command" or "run_bimstarter_command" or "plugin_dialog" or "review_parameters" or "start_design_review" or "replicate_connection_node" or "replicate_steel_connections" or "steel_solution_library";
 
     public const string AgentRules =
         "For structural changes use project_checkpoint create before and compare after. Audit scoped gravity paths with audit_structural_connectivity. Check actual hosts, orientations and sheet regressions. "+

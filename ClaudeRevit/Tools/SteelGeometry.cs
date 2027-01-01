@@ -111,7 +111,7 @@ internal static class SteelGeometry
             var center=shaft.Origin+axis*(height-shaft.Origin.DotProduct(axis));
             var pos=Rounded(center);
             var index=(plate,key,(long)Math.Round(pos[0]*100),(long)Math.Round(pos[1]*100),(long)Math.Round(pos[2]*100));
-            double diameter=2*shaft.Radius*Units.MmPerFoot;
+            double diameter=2*shaft.get_Radius(0).GetLength()*Units.MmPerFoot;
             if(edges.TryGetValue(index,out var existing)&&existing.DiameterMm>=diameter)continue;
             double distance=rim.Min(c=>c.Distance(center))*Units.MmPerFoot;
             // A planar face projection alone fails for an axis through a drilled hole.
