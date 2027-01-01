@@ -24,6 +24,11 @@ public sealed class ReviewPdf : IRevitTool
     public string Execute(IReadOnlyDictionary<string, JsonElement> input, UIApplication app) => throw new ToolInputException("Run review_pdf outside batches.");
     private sealed record Receipt(string Document, string? Channel, string File, long Size, DateTime Stamp, int Pages,long Revision);
     private static readonly Dictionary<string, Receipt> Tickets = new();
+    internal static object Recent(string key,string? channel)
+    {
+        lock(Tickets)return Tickets.Where(p=>p.Value.Document==key&&p.Value.Channel==channel).TakeLast(10)
+            .Select(p=>new{pdf_id=p.Key,file=Path.GetFileName(p.Value.File),p.Value.Pages,p.Value.Stamp,stale=p.Value.Revision!=WritePlans.Version(key)}).ToArray();
+    }
     private static readonly SemaphoreSlim Slot = new(1);
     internal static string? Register(string doc, string folder, string name, int pages)
     {

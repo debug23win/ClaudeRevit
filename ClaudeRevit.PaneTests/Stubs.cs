@@ -136,6 +136,7 @@ namespace ClaudeRevit.Tools
 {
     public static class DynamicToolLoader { public static void LoadAll() { } }
     public static class ToolContext { public static bool IsExecuting { get; set; } }
+    public static class ProjectDashboard { public static Task<string> Show(string key,bool select)=>Task.FromResult("{}"); }
     public static class ToolDispatcher
     {
         public static event Action<string, string>? ProgressChanged;

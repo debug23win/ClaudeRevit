@@ -19,6 +19,48 @@ namespace ClaudeRevit.UI;
 
 public partial class ChatPaneView : UserControl, IDisposable
 {
+    private void Dashboard_Click(object sender, RoutedEventArgs e)
+    {
+        var key = _session.Key;
+        var window = new Window { Title = "Контроль проекта", Width = 520, Height = 500, Owner = Window.GetWindow(this) };
+        var panel = new DockPanel { Margin = new Thickness(12) };
+        var commands = new WrapPanel();
+        var refresh = new Button { Content = "Обновить", Padding = new Thickness(8,4,8,4) };
+        var select = new Button { Content = "Выбрать неподтверждённые конструкции", Padding = refresh.Padding };
+        commands.Children.Add(refresh);
+        commands.Children.Add(select);
+        DockPanel.SetDock(commands,Dock.Top);
+        panel.Children.Add(commands);
+        var report = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        panel.Children.Add(report);
+        window.Content = panel;
+        async Task Read(bool highlight)
+        {
+            commands.IsEnabled = false;
+            report.Text = "Ожидание Revit…";
+            try
+            {
+                var raw = await Tools.ProjectDashboard.Show(key,highlight);
+                using var json = System.Text.Json.JsonDocument.Parse(raw);
+                var root = json.RootElement;
+                if(!root.TryGetProperty("document",out var title)){ report.Text = raw; return; }
+                string Show(string field) => System.Text.Json.JsonSerializer.Serialize(root.GetProperty(field),
+                    new System.Text.Json.JsonSerializerOptions{WriteIndented=true,Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
+                report.Text = $"{title}   ·   {root.GetProperty("time")}\n{root.GetProperty("path")}\n" +
+                    $"Редакция {Show("revision")}   ·   {(root.GetProperty("unsaved").GetBoolean()?"Есть несохранённые изменения":"Без изменений")}\n" +
+                    $"Активных предпросмотров {Show("previews")}\n" +
+                    (highlight?$"Выбрано {Show("selected")}{(root.GetProperty("truncated").GetBoolean()?" (достигнут лимит)":"")}\n":"") +
+                    $"\nКонтрольные точки\n{Show("checkpoints")}\n\nЭкспорт PDF\n{Show("pdf")}\n\nПроверки\n{Show("jobs")}";
+            }
+            catch(Exception ex){report.Text=ex.Message;}
+            finally{commands.IsEnabled=true;}
+        }
+        refresh.Click += async (_,_)=>await Read(false);
+        select.Click += async (_,_)=>await Read(true);
+        window.Loaded += async (_,_)=>await Read(false);
+        window.Show();
+    }
+
     private sealed class PaneSession
     {
         public string Key;
