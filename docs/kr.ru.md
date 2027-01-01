@@ -1,6 +1,6 @@
-# КР в ClaudeRevit 4.0
+# КР в ClaudeRevit 5.1
 
-[Установка](../README.ru.md#установка-для-пользователей) · [Примеры анализа](analytics.ru.md) · [Плагины](plugin-coverage.ru.md) · [Релизы](https://github.com/debug23win/ClaudeRevit/releases)
+[Сталь и проверка узлов](steel-tools.ru.md) · [Установка](../README.ru.md#установка-для-пользователей) · [Примеры анализа](analytics.ru.md) · [Плагины](plugin-coverage.ru.md) · [Релизы](https://github.com/debug23win/ClaudeRevit/releases)
 
 ## С чего начать
 

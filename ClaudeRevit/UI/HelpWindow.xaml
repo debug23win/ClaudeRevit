@@ -13,6 +13,12 @@
                     <StackPanel>
                         <TextBlock FontSize="16" FontWeight="Bold" Text="Как работать с Claude Revit" Margin="0,0,0,10" />
 
+                        <TextBlock FontWeight="SemiBold" Text="Сталь и чат в 5.1" Margin="0,6,0,4" />
+                        <TextBlock TextWrapping="Wrap">
+                            На копии проекта попросите найти узлы каркаса и показать пробную базу с четырёх сторон. Передайте минимальное расстояние от оси анкера до кромки по расчёту инженера. Сверьте результаты audit_steel_connections с разрезом. Для тиражирования проверьте список ID и подтвердите операцию в Revit. Доступность параметров зависит от компонентов Autodesk.&#10;
+                            Для вставки снимка используйте Ctrl+V, Shift+Insert или кнопку вставки. У каждого нового ответа сохраняется время работы. Кнопка рядом с ним копирует текст.
+                        </TextBlock>
+
                         <TextBlock FontWeight="SemiBold" Text="Быстрый старт — два пути" Margin="0,6,0,4" />
                         <TextBlock TextWrapping="Wrap">
                             <Bold>Путь 1 — Claude (рекомендуется):</Bold> вставьте API-ключ Anthropic
@@ -129,6 +135,12 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
                     <StackPanel>
                         <TextBlock FontSize="16" FontWeight="Bold" Text="Working with Claude Revit" Margin="0,0,0,10" />
+
+                        <TextBlock FontWeight="SemiBold" Text="Steel and chat in 5.1" Margin="0,6,0,4" />
+                        <TextBlock TextWrapping="Wrap">
+                            On a model copy, ask for candidate joints and four views of a sample base. Supply the engineer’s minimum anchor axis-to-edge distance. Compare audit_steel_connections with a section. Check target IDs before approving replication in Revit. Parameter availability depends on installed Autodesk components.&#10;
+                            Paste screenshots with Ctrl+V, Shift+Insert or the paste button. Each new reply retains its elapsed time and has a copy button.
+                        </TextBlock>
 
                         <TextBlock FontWeight="SemiBold" Text="Quick start — two paths" Margin="0,6,0,4" />
                         <TextBlock TextWrapping="Wrap">

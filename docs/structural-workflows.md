@@ -339,3 +339,11 @@ Some ideas come from other projects; the implementations here are native:
   - Revit may refuse custom body row heights. The sketches are then scaled to the actual rows, and the result says so.
   - The sketches are placed on the sheet if Revit allows it, otherwise on a 1:1 drafting view whose viewport maps exactly onto the schedule.
   - They are placed row by row and do not move when rows are added: after the positions change, re-run with `replace=true`.
+
+## Steel Tools 5.1
+
+1. On a model copy, run `detect_steel_joints` with the relevant columns, framing and supports. Check proposed locations against drawings.
+2. List installed profiles and connection types with `load_steel_profiles` and `load_steel_connections`. Preview a single `create_steel_base` on the physical top or bottom of a column.
+3. Inspect `get_steel_joint_parameters` and `steel_joint_images`. Use exact provider keys and units for `edit_steel_joint`. This uses internal Autodesk interfaces and may be unavailable after a component update.
+4. Compare `audit_steel_connections` against sections using an engineer-supplied minimum axis-to-edge distance. A centered 200 mm pitch on a 202 mm plate leaves only 1 mm per side. In `check_clashes` use `geometry_mode=steel_fabrication` with a positive `clearance_mm` to sample opposing planar faces. Missing measurements mean unknown clearance.
+5. Register the reviewed prototype in `steel_solution_library` with the design reference. Preview `replicate_steel_connections` with up to 50 targets. Check member IDs, loads and sections before approval. Apply with the matching plan token and explicit confirmation in Revit. Geometry checks cannot establish load capacity.
