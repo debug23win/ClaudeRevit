@@ -26,8 +26,9 @@ public sealed class CheckClashes : IRevitTool
     {
         ["set_a"] = NativeToolUtil.Any("{categories:[...], element_ids:[...]} in this model."),
         ["set_b"] = NativeToolUtil.Any("{categories:[...], element_ids:[...], link:'link name'}; element_ids are link ids when link is set."),
-        ["min_volume_cm3"] = NativeToolUtil.Field("number", "Ignore overlaps smaller than this (default 1)."),
+        ["min_volume_cm3"] = NativeToolUtil.Field("number", "Ignore overlaps smaller than this (default 1, steel 0)."),
         ["clearance_mm"]=NativeToolUtil.Field("number","Steel only. Search for opposing planar gaps up to 500 mm on explicit small scopes, default off."),
+        ["detail_view_id"]=NativeToolUtil.Field("integer","Optional Fine host view for steel geometry, may be cropped. Omit for model-wide final solids."),
         ["geometry_mode"]=NativeToolUtil.Field("string","standard or steel_fabrication. Uses final fine solids and connection material subelements. Failed booleans remain unresolved."),
         ["include_joined"] = NativeToolUtil.Field("boolean", "Report joined and host/insert pairs too (default true for steel, false otherwise)."),
         ["limit"] = NativeToolUtil.Field("integer", "Max clashes listed (default 300)."),
@@ -50,7 +51,27 @@ public sealed class CheckClashes : IRevitTool
         double clearance=(ToolInput.OptionalDouble(input,"clearance_mm")??0)/Units.MmPerFoot;
         if(!double.IsFinite(clearance)||clearance<0||clearance>500/Units.MmPerFoot||!steel&&clearance!=0)
             throw new ToolInputException("clearance_mm requires steel_fabrication and a value from 0 to 500 mm.");
-        List<Solid> Bodies(Element e)=>steel?SteelGeometry.Fabricated(e):Solids(e);
+        View? view=null;
+        if(input.TryGetValue("detail_view_id",out var vid))
+        {
+            view=doc.GetElement(new ElementId(vid.GetInt64())) as View;
+            if(!steel||view==null||view.IsTemplate||view.DetailLevel!=ViewDetailLevel.Fine)
+                throw new ToolInputException("Use a Fine view in steel_fabrication mode.");
+        }
+        var internalHits=new List<object>();
+        int internalCount=0;
+        var coverage=new Dictionary<(string,long),(int Count,string Source,string[] Issues)>();
+        List<SteelPart>? currentParts=null;
+        List<Solid> Bodies(Element e,string side)
+        {
+            if(!steel)return Solids(e);
+            var read=SteelParts.Read(e,e.Document.Equals(doc)?view:null);
+            if(side=="a")currentParts=read.Parts;
+            coverage[(side,e.Id.Value)]=(read.Parts.Count,read.Source,read.Problems.ToArray());
+            return read.Parts.Select(p=>p.Body).ToList();
+        }
+        static Bounds3 Envelope(List<Solid> bodies,Transform t)=>bodies
+            .Select(body=>new SteelPart(0,"",default,body).Bounds(t)).Aggregate((x,y)=>x.Union(y));
         var setA = ToolInput.Required(input, "set_a"); var setB = ToolInput.Required(input, "set_b");
         var linkName = setB.TryGetProperty("link", out var ln) && ln.ValueKind == JsonValueKind.String ? ln.GetString() ?? "" : "";
         Document bDoc = doc; Transform toHost = Transform.Identity;
@@ -61,10 +82,11 @@ public sealed class CheckClashes : IRevitTool
                 ?? throw NameResolve.Missing(linkName, "Loaded Revit link", links.Select(l => l.Name));
             bDoc = link.GetLinkDocument(); toHost = link.GetTotalTransform();
         }
-        var a = Collect(doc, setA, 5000);
-        var b = Collect(bDoc, setB, 50000);
+        var a = Collect(doc, setA, 5000,steel);
+        var b = Collect(bDoc, setB, 50000,steel);
         if (a.Count == 0 || b.Count == 0) throw new ToolInputException($"Set A has {a.Count} and set B {b.Count} elements with geometry; both must be non-empty.");
-        var minVolume = (input.TryGetValue("min_volume_cm3", out var mv) && mv.ValueKind == JsonValueKind.Number ? mv.GetDouble() : 1) / 28316.846592;   // cm³ → ft³
+        var minVolume = (input.TryGetValue("min_volume_cm3", out var mv) && mv.ValueKind == JsonValueKind.Number ? mv.GetDouble() : steel?0:1) / 28316.846592;   // cm³ → ft³
+        if(!double.IsFinite(minVolume)||minVolume<0)throw new ToolInputException("Invalid min_volume_cm3.");
         var includeJoined = steel&&!input.ContainsKey("include_joined")||ToolInput.Flag(input, "include_joined");
         var toLink = toHost.Inverse;
         var hits = new List<Hit>(); var failedVolume = 0;
@@ -72,31 +94,77 @@ public sealed class CheckClashes : IRevitTool
         var processed = new HashSet<long>();
         var inB = bDoc == doc ? b.Select(e => e.Id.Value).ToHashSet() : new HashSet<long>();
         // Both index and solid cache die before the next operation. Work in link coordinates.
+        var cache = new Dictionary<int, List<Solid>>();
+        int cachedSolids = 0;
         var boxes = new List<(Bounds3, int)>(b.Count);
         var unbounded = new List<int>();
         for (int i = 0; i < b.Count; i++)
         {
             ToolContext.ReportProgress(i, b.Count, "clashes · index");
+            if(steel)
+            {
+                var parts=Bodies(b[i],"b");
+                if(parts.Count==0)continue;
+                boxes.Add((Envelope(parts,Transform.Identity),i));
+                if(cache.Count<128&&cachedSolids+parts.Count<=512){cache[i]=parts;cachedSolids+=parts.Count;}
+                continue;
+            }
             using var bb = b[i].get_BoundingBox(null);
             if (bb == null || !bb.Enabled || !bb.Transform.IsIdentity) { unbounded.Add(i); continue; }
             var lo = bb.Min; var hi = bb.Max;
             boxes.Add((new(lo.X, lo.Y, lo.Z, hi.X, hi.Y, hi.Z), i));
         }
         var index = new SpatialIndex(boxes);
-        var cache = new Dictionary<int, List<Solid>>();
-        int cachedSolids = 0;
+
         int row = 0;
         foreach (var ea in a)
         {
             ToolContext.ReportProgress(row++, a.Count, "clashes · geometry");
-            using var box = ea.get_BoundingBox(null); if (box == null) continue;
-            var corners = (from x in new[] { box.Min.X, box.Max.X } from y in new[] { box.Min.Y, box.Max.Y } from z in new[] { box.Min.Z, box.Max.Z }
-                           select toLink.OfPoint(box.Transform.OfPoint(new XYZ(x, y, z)))).ToList();
-            var near = index.Find(new(corners.Min(p => p.X)-clearance, corners.Min(p => p.Y)-clearance, corners.Min(p => p.Z)-clearance,
-                corners.Max(p => p.X)+clearance, corners.Max(p => p.Y)+clearance, corners.Max(p => p.Z)+clearance));
+            List<Solid>? raw=null;
+            Bounds3 bounds;
+            if(steel)
+            {
+                raw=Bodies(ea,"a");
+                if(raw.Count==0)continue;
+                bounds=Envelope(raw,toLink);
+                // Different steel parts can share a single connection ID.
+                if(inB.Contains(ea.Id.Value)&&ea is Autodesk.Revit.DB.Structure.StructuralConnectionHandler&&raw.Count>1)
+                {
+                    var subIndex=new SpatialIndex(currentParts!.Select((p,i)=>(p.Bounds(Transform.Identity),i)));
+                    var parts=currentParts!;
+                    if(parts.Count!=raw.Count)throw new ToolInputException("Connection geometry changed during scan.");
+                    double total=0; XYZ? location=null;
+                    for(int i=0;i<raw.Count;i++)
+                    foreach(int j in subIndex.Find(parts[i].Bounds(Transform.Identity)).Where(j=>j>i))
+                    {
+                        ToolContext.ThrowIfCancelled();
+                        try
+                        {
+                            using var overlap=BooleanOperationsUtils.ExecuteBooleanOperation(raw[i],raw[j],BooleanOperationsType.Intersect);
+                            var volume=Math.Abs(overlap.Volume);
+                            if(volume<=1e-9||volume<minVolume)continue;
+                            total+=volume;location??=overlap.ComputeCentroid();
+                            internalCount++;
+                            if(internalHits.Count<500)internalHits.Add(new{id=ea.Id.Value,left=parts[i].Key,right=parts[j].Key,volume_cm3=volume*28316.846592});
+                        }
+                        catch(Autodesk.Revit.Exceptions.InvalidOperationException){unresolved.Add((ea.Id.Value,ea.Id.Value));}
+                    }
+                    if(total>0)hits.Add(new(ea,ea,total*28316.846592,location));
+                }
+            }
+            else
+            {
+                using var box=ea.get_BoundingBox(null);
+                if(box==null)continue;
+                var corners=(from x in new[]{box.Min.X,box.Max.X} from y in new[]{box.Min.Y,box.Max.Y}
+                    from z in new[]{box.Min.Z,box.Max.Z} select toLink.OfPoint(box.Transform.OfPoint(new XYZ(x,y,z)))).ToList();
+                bounds=new(corners.Min(p=>p.X),corners.Min(p=>p.Y),corners.Min(p=>p.Z),corners.Max(p=>p.X),corners.Max(p=>p.Y),corners.Max(p=>p.Z));
+            }
+            var near=index.Find(new(bounds.X-clearance,bounds.Y-clearance,bounds.Z-clearance,
+                bounds.U+clearance,bounds.V+clearance,bounds.W+clearance));
             near.AddRange(unbounded);
             if (near.Count == 0) continue;
-            var solids = Bodies(ea).Select(s => linkName.Length > 0 ? SolidUtils.CreateTransformed(s, toLink) : s).ToList();
+            var solids = (raw??Solids(ea)).Select(s => linkName.Length > 0 ? SolidUtils.CreateTransformed(s, toLink) : s).ToList();
             if (solids.Count == 0) continue;
             var symmetric = inB.Contains(ea.Id.Value);
             if (symmetric) processed.Add(ea.Id.Value);
@@ -109,7 +177,7 @@ public sealed class CheckClashes : IRevitTool
                 double volume = 0; XYZ? center = null; var intersects = false; var measured = true;
                 if (!cache.TryGetValue(candidate, out var other))
                 {
-                    other = Bodies(eb);
+                    other = Bodies(eb,"b");
                     if (cache.Count >= 128 || cachedSolids + other.Count > 512)
                     {
                         cache.Clear();
@@ -117,13 +185,14 @@ public sealed class CheckClashes : IRevitTool
                     }
                     if (other.Count <= 512) { cache.Add(candidate, other); cachedSolids += other.Count; }
                 }
+                if(other.Count==0)continue;
                 foreach (var sb in other)
                     foreach (var sa in solids)
                     {
                         try
                         {
                             using var inter = BooleanOperationsUtils.ExecuteBooleanOperation(sa, sb, BooleanOperationsType.Intersect);
-                            if (inter != null && inter.Volume > 1e-9) { intersects = true; volume += inter.Volume; center ??= toHost.OfPoint(inter.ComputeCentroid()); }
+                            if (inter != null && Math.Abs(inter.Volume) > 1e-9) { intersects = true; volume += Math.Abs(inter.Volume); center ??= toHost.OfPoint(inter.ComputeCentroid()); }
                         }
                         catch (Autodesk.Revit.Exceptions.InvalidOperationException)
                         {
@@ -156,6 +225,12 @@ public sealed class CheckClashes : IRevitTool
         }
         return Services.Json.Serialize(new
         {
+            internal_overlaps=internalHits,internal_count=internalCount,internal_truncated=internalCount>internalHits.Count,
+            missing_or_partial=coverage.Where(c=>c.Value.Count==0||c.Value.Issues.Length>0).Select(c=>new{set=c.Key.Item1,id=c.Key.Item2}),
+            coverage_complete=steel?(bool?)(unresolved.Count==0&&coverage.Values.All(v=>v.Count>0&&v.Issues.Length==0)):null,
+            geometry_coverage=coverage.Select(c=>new{set=c.Key.Item1,id=c.Key.Item2,solids=c.Value.Count,
+                source=c.Value.Source,issues=c.Value.Issues,complete=c.Value.Count>0&&c.Value.Issues.Length==0}),
+            detail_view_id=view?.Id.Value,
             geometry_mode=mode,clearance_samples=gaps,incomplete_pairs=unresolved.Count,unresolved=unresolved.Take(100).Select(p=>new{a=p.Item1,b=p.Item2}),
             set_a = a.Count, set_b = b.Count, link = linkName.Length > 0 ? bDoc.Title : null, clashes = hits.Count,
             by_categories = hits.GroupBy(h => (h.A.Category?.Name, h.B.Category?.Name)).Select(g => new { a = g.Key.Item1, b = g.Key.Item2, count = g.Count() }),
@@ -167,7 +242,7 @@ public sealed class CheckClashes : IRevitTool
         });
     }
 
-    private static List<Element> Collect(Document doc, JsonElement set, int max)
+    private static List<Element> Collect(Document doc, JsonElement set, int max,bool steel)
     {
         if (set.ValueKind != JsonValueKind.Object) throw new ToolInputException("A clash set is an object {categories, element_ids}.");
         var result = new List<Element>();
@@ -177,7 +252,7 @@ public sealed class CheckClashes : IRevitTool
         {
             var list = cats.EnumerateArray().Select(c => CategoryResolve.Parse(c.GetString())).ToList();
             result.AddRange(new FilteredElementCollector(doc).WherePasses(new ElementMulticategoryFilter(list)).WhereElementIsNotElementType()
-                .Where(e => e.get_BoundingBox(null) != null));
+                .Where(e => steel||e.get_BoundingBox(null) != null));
         }
         if (result.Count == 0 && !set.TryGetProperty("element_ids", out _) && !set.TryGetProperty("categories", out _))
             throw new ToolInputException("A clash set needs categories and/or element_ids.");

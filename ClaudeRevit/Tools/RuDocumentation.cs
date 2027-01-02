@@ -7,51 +7,22 @@ using ClaudeRevit.Services;
 
 namespace ClaudeRevit.Tools;
 
-// Russian documentation set: ТЭП, explications, finish schedule, title block, schedule placement,
-// room numbering. Ideas from the NewLevelHub fork of mcp-servers-for-revit (export_tep_data,
-// create_floor_explication, create_finish_schedule, fit_schedule_to_sheet; MIT); the
-// implementations are native. Tables that Revit schedules cannot express (rooms grouped by floor
-// type or finish with a compact room-number list) are drawn as drafting-view tables: a snapshot,
-// re-run with replace=true to refresh.
-internal static class DraftingTable
+// Room and finish reports use native schedule keys. Never delete a view by name.
+internal static class ReportTable
 {
-    public static long Render(Document doc, string name, bool replace, string title, string[] headers, double[] widthsMm,
-        IReadOnlyList<string[]> rows, ElementId textTypeId)
+    public static long Render(Document doc,string name,bool replace,string title,string[] headers,double[] widthsMm,
+        IReadOnlyList<string[]> rows,ElementId textTypeId)
     {
-        var existing = new FilteredElementCollector(doc).OfClass(typeof(ViewDrafting)).Cast<ViewDrafting>().FirstOrDefault(v => v.Name == name);
-        if (existing != null)
-        {
-            if (!replace) throw new ToolInputException($"A drafting view '{name}' already exists; pass replace=true to redraw it or choose another name.");
-            doc.Delete(existing.Id);
-        }
-        var vft = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().FirstOrDefault(t => t.ViewFamily == ViewFamily.Drafting)
-            ?? throw new InvalidOperationException("The project has no drafting view type.");
-        var view = ViewDrafting.Create(doc, vft.Id);
-        view.Name = name;
-        view.Scale = 1;
-        var textH = (doc.GetElement(textTypeId) as TextNoteType)?.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() * Units.MmPerFoot ?? 2.5;
-        if (!(textH > 0)) textH = 2.5;
-        double F(double mm) => mm / Units.MmPerFoot;
-        var xs = new List<double> { 0 };
-        foreach (var w in widthsMm) xs.Add(xs[^1] + w);
-        var opts = new TextNoteOptions(textTypeId) { HorizontalAlignment = HorizontalTextAlignment.Left, VerticalAlignment = VerticalTextAlignment.Top };
-        var minWidth = TextNote.GetMinimumAllowedWidth(doc, textTypeId);
-        TextNote.Create(doc, view.Id, new XYZ(0, F(3 * textH), 0), title, opts);
-        double y = 0;
-        var ys = new List<double> { 0 };
-        foreach (var (cells, header) in new[] { (headers, true) }.Concat(rows.Select(r => (r, false))))
-        {
-            var lines = cells.Select((c, i) => RoomNumbering.Lines(c, widthsMm[i], textH)).DefaultIfEmpty(1).Max();
-            var h = Math.Max(header ? 15 : 8, lines * textH * 1.7 + 3);
-            for (int i = 0; i < cells.Length && i < widthsMm.Length; i++)
-                if (!string.IsNullOrEmpty(cells[i]))
-                    TextNote.Create(doc, view.Id, new XYZ(F(xs[i] + 1), F(y - 1.5), 0), Math.Max(minWidth, F(widthsMm[i] - 2)), cells[i], opts);
-            y -= h;
-            ys.Add(y);
-        }
-        foreach (var yy in ys) doc.Create.NewDetailCurve(view, Line.CreateBound(new XYZ(0, F(yy), 0), new XYZ(F(xs[^1]), F(yy), 0)));
-        foreach (var x in xs) doc.Create.NewDetailCurve(view, Line.CreateBound(new XYZ(F(x), 0, 0), new XYZ(F(x), F(y), 0)));
-        return view.Id.Value;
+        var existing=new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().FirstOrDefault(v=>v.Name==name);
+        if(existing!=null&&(!replace||!existing.Definition.IsKeySchedule||ModelProvenance.Read(existing) is not {} saved
+            ||!saved.TryGetProperty("generator",out var gen)||gen.GetString()!="native_report"
+            ||!saved.TryGetProperty("form",out var form)||form.GetString()!=title))
+            throw new ToolInputException("Choose a unique name or replace a managed schedule of the same form.");
+        var data=rows.Select((r,i)=>new object?[]{i+1}.Concat(r).ToArray()).ToList();
+        var schedule=NativeKeyTable.Write(doc,name,existing,data,headers,widthsMm);
+        if(doc.GetElement(textTypeId) is TextNoteType style)schedule.BodyTextTypeId=style.Id;
+        ModelProvenance.Write(schedule,new{generator="native_report",form=title,updated=DateTime.UtcNow});
+        return schedule.Id.Value;
     }
 
     public static ElementId TextType(Document doc, IReadOnlyDictionary<string, JsonElement> input)
@@ -85,7 +56,7 @@ public sealed class ComputeTep : IRevitTool
         "Технико-экономические показатели (ТЭП) from rooms and levels: footprint and construction volume (approximate, " +
         "from floor slabs), above-ground and total storeys, room area, living area, apartment area with and without summer " +
         "spaces (loggias × 0.5, balconies × 0.3), apartment count by number of living rooms. Rooms are classified by name; " +
-        "apartments come from apartment_parameter. Read-only unless render=true, which draws the table on a drafting view " +
+        "apartments come from apartment_parameter. Read-only unless render=true, which writes rows to a native key schedule " +
         "(preview defaults true).";
     public bool RequiresTransaction => false;
     public bool MutatesWithoutTransaction => true;
@@ -94,9 +65,9 @@ public sealed class ComputeTep : IRevitTool
     {
         ["apartment_parameter"] = NativeToolUtil.Field("string", "Room parameter with the apartment number (e.g. ADSK_Номер квартиры)."),
         ["ground_elevation_mm"] = NativeToolUtil.Field("number", "Ground level elevation; levels below it are underground (default 0)."),
-        ["render"] = NativeToolUtil.Field("boolean", "Draw the table on a drafting view."),
-        ["view_name"] = NativeToolUtil.Field("string", "Drafting view name (default 'ТЭП')."),
-        ["replace"] = NativeToolUtil.Field("boolean", "Redraw an existing view of that name."),
+        ["render"] = NativeToolUtil.Field("boolean", "Create the table in a native key schedule."),
+        ["view_name"] = NativeToolUtil.Field("string", "Native schedule name (default 'ТЭП')."),
+        ["replace"] = NativeToolUtil.Field("boolean", "Refresh a matching managed schedule in place."),
         ["text_type"] = NativeToolUtil.Field("string", "Text note type for the table."),
         ["preview"] = NativeToolUtil.Field("boolean", "With render: default true.")
     });
@@ -109,7 +80,7 @@ public sealed class ComputeTep : IRevitTool
             .Where(r => r.Area > 0 && r.Location != null && r.Level != null).ToList();
         if (apt.Length > 0 && rooms.Count > 0 && rooms.All(r => r.LookupParameter(apt) == null))
             throw NameResolve.Missing(apt, "Room parameter", rooms[0].Parameters.Cast<Parameter>().Select(p => p.Definition?.Name));
-        var tepRooms = rooms.Select(r => new TepRoom(r.Level.Name, r.Level.Elevation * Units.MmPerFoot, r.Area * 0.09290304, NormRules.Classify(DraftingTable.RoomName(r)),
+        var tepRooms = rooms.Select(r => new TepRoom(r.Level.Name, r.Level.Elevation * Units.MmPerFoot, r.Area * 0.09290304, NormRules.Classify(ReportTable.RoomName(r)),
             apt.Length == 0 ? null : r.LookupParameter(apt) is { } p ? (p.StorageType == StorageType.String ? p.AsString() : p.AsValueString()) : null)).ToList();
         var slabArea = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).WhereElementIsNotElementType()
             .Where(f => f.LevelId != ElementId.InvalidElementId)
@@ -126,8 +97,8 @@ public sealed class ComputeTep : IRevitTool
         if (ToolInput.Flag(input, "render"))
         {
             var name = NativeToolUtil.Text(input, "view_name", "ТЭП");
-            var textType = DraftingTable.TextType(doc, input);
-            (viewId, warnings) = NativeToolUtil.Commit(doc, "Claude: ТЭП", preview, () => (long?)DraftingTable.Render(doc, name, ToolInput.Flag(input, "replace"),
+            var textType = ReportTable.TextType(doc, input);
+            (viewId, warnings) = NativeToolUtil.Commit(doc, "Claude: ТЭП", preview, () => (long?)ReportTable.Render(doc, name, ToolInput.Flag(input, "replace"),
                 "Технико-экономические показатели", ["Наименование показателя", "Ед. изм.", "Значение", "Примечание"], [70, 15, 25, 75],
                 tep.Select(t => new[] { t.Name, t.Unit, t.Value.ToString("0.##"), t.Method }).ToList(), textType));
         }
@@ -210,7 +181,7 @@ public sealed class CreateFloorExplication : IRevitTool
 {
     public string Name => "create_floor_explication";
     public string Description =>
-        "Экспликация полов (ГОСТ 21.501 layout) on a drafting view: for each floor type, the rooms it covers (compact " +
+        "Экспликация полов (ГОСТ 21.501 layout) on a native key schedule: for each floor type, the rooms it covers (compact " +
         "number list), the type, its layer build-up (material — thickness, top to bottom) and the area. The floor under " +
         "a room is the topmost floor whose top face contains the room point. Snapshot: re-run with replace=true after " +
         "changes. Optional level filter. preview defaults true.";
@@ -220,15 +191,15 @@ public sealed class CreateFloorExplication : IRevitTool
     public InputSchema InputSchema => NativeToolUtil.Schema(new()
     {
         ["level"] = NativeToolUtil.Field("string", "Only rooms on this level."),
-        ["view_name"] = NativeToolUtil.Field("string", "Drafting view name (default 'Экспликация полов' + level)."),
-        ["replace"] = NativeToolUtil.Field("boolean", "Redraw an existing view of that name."),
+        ["view_name"] = NativeToolUtil.Field("string", "Native schedule name (default 'Экспликация полов' + level)."),
+        ["replace"] = NativeToolUtil.Field("boolean", "Refresh a matching managed schedule in place."),
         ["text_type"] = NativeToolUtil.Field("string", "Text note type."),
         ["preview"] = NativeToolUtil.Field("boolean", "Default true.")
     });
     public string Execute(IReadOnlyDictionary<string, JsonElement> input, UIApplication app)
     {
         var doc = NativeToolUtil.Doc(app);
-        var rooms = DraftingTable.Rooms(doc, input);
+        var rooms = ReportTable.Rooms(doc, input);
         if (rooms.Count == 0) throw new ToolInputException("No placed rooms found.");
         var floors = new FilteredElementCollector(doc).OfClass(typeof(Floor)).Cast<Floor>().ToList();
         var faces = floors.ToDictionary(f => f.Id, f => HostObjectUtils.GetTopFaces(f).Select(r => f.GetGeometryObjectFromReference(r) as Face).OfType<Face>().ToList());
@@ -266,17 +237,17 @@ public sealed class CreateFloorExplication : IRevitTool
                 type?.Name ?? "—",
                 type?.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)?.AsString() ?? "",
                 string.Join("\n", layers),
-                DraftingTable.Sq(kv.Value.Sum(r => r.Area))
+                ReportTable.Sq(kv.Value.Sum(r => r.Area))
             };
         }).OrderBy(r => RoomNumbering.NaturalKey(r[0])).ToList();
         var levelName = NativeToolUtil.Text(input, "level");
         var name = NativeToolUtil.Text(input, "view_name", "Экспликация полов" + (levelName.Length > 0 ? " — " + levelName : ""));
         var preview = NativeToolUtil.Preview(input);
-        var textType = DraftingTable.TextType(doc, input);
-        var (viewId, warnings) = NativeToolUtil.Commit(doc, "Claude: экспликация полов", preview, () => DraftingTable.Render(doc, name, ToolInput.Flag(input, "replace"),
+        var textType = ReportTable.TextType(doc, input);
+        var (viewId, warnings) = NativeToolUtil.Commit(doc, "Claude: экспликация полов", preview, () => ReportTable.Render(doc, name, ToolInput.Flag(input, "replace"),
             "Экспликация полов", ["Номер помещения", "Тип пола", "Схема пола или тип пола по серии", "Данные элементов пола (наименование, толщина)", "Площадь, м²"],
             [25, 25, 40, 75, 20], rows, textType));
-        return Services.Json.Serialize(new { preview, view_id = viewId, view_name = name, rows = rows.Select(r => new { rooms = r[0], floor_type = r[1], area_m2 = r[4] }), rooms_without_floor = unmatched, revit_warnings = warnings });
+        return Services.Json.Serialize(new { preview, view_id = preview ? (long?)null : viewId, view_name = name, rows = rows.Select(r => new { rooms = r[0], floor_type = r[1], area_m2 = r[4] }), rooms_without_floor = unmatched, revit_warnings = warnings });
     }
 }
 
@@ -284,7 +255,7 @@ public sealed class CreateFinishSchedule : IRevitTool
 {
     public string Name => "create_finish_schedule";
     public string Description =>
-        "Ведомость отделки помещений on a drafting view: rooms grouped by identical ceiling and wall finishes (room " +
+        "Ведомость отделки помещений on a native key schedule: rooms grouped by identical ceiling and wall finishes (room " +
         "parameters, default the built-in Ceiling/Wall Finish), with ceiling area (= room area) and wall area " +
         "(perimeter × height − door and window openings in the room). Height: wall_height_mm, else the measured " +
         "floor-to-ceiling height. Snapshot: re-run with replace=true. preview defaults true.";
@@ -297,15 +268,15 @@ public sealed class CreateFinishSchedule : IRevitTool
         ["ceiling_parameter"] = NativeToolUtil.Field("string", "Room parameter with the ceiling finish (default built-in Ceiling Finish)."),
         ["wall_parameter"] = NativeToolUtil.Field("string", "Room parameter with the wall finish (default built-in Wall Finish)."),
         ["wall_height_mm"] = NativeToolUtil.Field("number", "Finish height for wall area (default measured ceiling height)."),
-        ["view_name"] = NativeToolUtil.Field("string", "Drafting view name (default 'Ведомость отделки помещений' + level)."),
-        ["replace"] = NativeToolUtil.Field("boolean", "Redraw an existing view of that name."),
+        ["view_name"] = NativeToolUtil.Field("string", "Native schedule name (default 'Ведомость отделки помещений' + level)."),
+        ["replace"] = NativeToolUtil.Field("boolean", "Refresh a matching managed schedule in place."),
         ["text_type"] = NativeToolUtil.Field("string", "Text note type."),
         ["preview"] = NativeToolUtil.Field("boolean", "Default true.")
     });
     public string Execute(IReadOnlyDictionary<string, JsonElement> input, UIApplication app)
     {
         var doc = NativeToolUtil.Doc(app);
-        var rooms = DraftingTable.Rooms(doc, input);
+        var rooms = ReportTable.Rooms(doc, input);
         if (rooms.Count == 0) throw new ToolInputException("No placed rooms found.");
         string Finish(Room r, string param, BuiltInParameter fallback)
         {
@@ -336,19 +307,19 @@ public sealed class CreateFinishSchedule : IRevitTool
         }).ToList();
         var rows = data.GroupBy(d => (d.Ceiling, d.Wall)).Select(gr => new[]
         {
-            RoomNumbering.CompactList(gr.Select(d => d.Room.Number)), gr.Key.Ceiling, DraftingTable.Sq(gr.Sum(d => d.Room.Area)),
-            gr.Key.Wall, DraftingTable.Sq(gr.Sum(d => d.Walls)), ""
+            RoomNumbering.CompactList(gr.Select(d => d.Room.Number)), gr.Key.Ceiling, ReportTable.Sq(gr.Sum(d => d.Room.Area)),
+            gr.Key.Wall, ReportTable.Sq(gr.Sum(d => d.Walls)), ""
         }).OrderBy(r => RoomNumbering.NaturalKey(r[0])).ToList();
         var levelName = NativeToolUtil.Text(input, "level");
         var name = NativeToolUtil.Text(input, "view_name", "Ведомость отделки помещений" + (levelName.Length > 0 ? " — " + levelName : ""));
         var preview = NativeToolUtil.Preview(input);
-        var textType = DraftingTable.TextType(doc, input);
-        var (viewId, warnings) = NativeToolUtil.Commit(doc, "Claude: ведомость отделки", preview, () => DraftingTable.Render(doc, name, ToolInput.Flag(input, "replace"),
+        var textType = ReportTable.TextType(doc, input);
+        var (viewId, warnings) = NativeToolUtil.Commit(doc, "Claude: ведомость отделки", preview, () => ReportTable.Render(doc, name, ToolInput.Flag(input, "replace"),
             "Ведомость отделки помещений", ["Наименование или номер помещения", "Потолок: вид отделки", "Площадь, м²", "Стены и перегородки: вид отделки", "Площадь, м²", "Примечание"],
             [35, 40, 18, 45, 18, 29], rows, textType));
         return Services.Json.Serialize(new
         {
-            preview, view_id = viewId, view_name = name,
+            preview, view_id = preview ? (long?)null : viewId, view_name = name,
             rows = rows.Select(r => new { rooms = r[0], ceiling = r[1], ceiling_m2 = r[2], walls = r[3], walls_m2 = r[4] }),
             rooms_without_finish = data.Where(d => d.Ceiling == "—" && d.Wall == "—").Select(d => d.Room.Number),
             revit_warnings = warnings
@@ -554,14 +525,14 @@ public sealed class NumberRooms : IRevitTool
         var doc = NativeToolUtil.Doc(app);
         var format = NativeToolUtil.Text(input, "format", "{L}{N:00}");
         RoomNumbering.Format(format, 1, 1, "1");
-        var rooms = DraftingTable.Rooms(doc, input);
+        var rooms = ReportTable.Rooms(doc, input);
         if (input.TryGetValue("element_ids", out var ids) && ids.ValueKind == JsonValueKind.Array)
         {
             var set = NativeToolUtil.Ids(ids).ToHashSet();
             rooms = rooms.Where(r => set.Contains(r.Id)).ToList();
         }
         var skip = input.TryGetValue("skip_names", out var sk) && sk.ValueKind == JsonValueKind.Array ? sk.EnumerateArray().Select(s => s.GetString() ?? "").Where(s => s.Length > 0).ToList() : [];
-        rooms = rooms.Where(r => !skip.Any(s => DraftingTable.RoomName(r).Contains(s, StringComparison.OrdinalIgnoreCase))).ToList();
+        rooms = rooms.Where(r => !skip.Any(s => ReportTable.RoomName(r).Contains(s, StringComparison.OrdinalIgnoreCase))).ToList();
         if (rooms.Count == 0) throw new ToolInputException("No placed rooms to number.");
         var order = NativeToolUtil.Text(input, "order", "reading");
         if (order is not ("reading" or "snake" or "path")) throw new ToolInputException("order must be reading, snake or path.");
@@ -612,7 +583,7 @@ public sealed class NumberRooms : IRevitTool
         return Services.Json.Serialize(new
         {
             preview, rooms = plan.Count, changed,
-            numbers = plan.Take(300).Select(p => new { id = p.Room.Id.Value, name = DraftingTable.RoomName(p.Room), old = p.Old, @new = p.New }),
+            numbers = plan.Take(300).Select(p => new { id = p.Room.Id.Value, name = ReportTable.RoomName(p.Room), old = p.Old, @new = p.New }),
             conflicts_with_other_rooms = conflicts, revit_warnings = warnings
         });
     }

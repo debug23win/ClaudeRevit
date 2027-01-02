@@ -28,7 +28,7 @@ internal static class SteelGeometry
         public bool Blocked=>Failed||Bodies.Length==0||Missing.Length!=0||Unchecked!=0||Edges.Any(e=>e.Status!="within_supplied_limit");
         public string Signature()=>JsonSerializer.Serialize(Bodies.Select(b=>new{b.Category,b.VolumeMm3,b.Faces,b.CenterMm,b.ExtentMm}).OrderBy(b=>JsonSerializer.Serialize(b)));
     }
-    private static IEnumerable<Solid> Walk(GeometryObject? geometry,int depth=0)
+    internal static IEnumerable<Solid> Walk(GeometryObject? geometry,int depth=0)
     {
         if(depth>10)throw new ToolInputException("Excessive steel geometry nesting.");
         if(geometry is Solid solid&&solid.Faces.Size>0&&Math.Abs(solid.Volume)>1e-10)yield return solid;
@@ -37,33 +37,10 @@ internal static class SteelGeometry
             foreach(var child in group)
                 foreach(var part in Walk(child,depth+1))yield return part;
     }
-    private static bool MaterialPart(Subelement part)=>part.Category?.BuiltInCategory is
+    internal static bool MaterialPart(Subelement part)=>part.Category?.BuiltInCategory is
         BuiltInCategory.OST_StructConnectionPlates or BuiltInCategory.OST_StructConnectionAnchors or
         BuiltInCategory.OST_StructConnectionBolts or BuiltInCategory.OST_StructConnectionProfiles or
         BuiltInCategory.OST_StructConnectionShearStuds or BuiltInCategory.OST_StructConnectionOthers;
-    public static List<Solid> Fabricated(Element element)
-    {
-        if(element is StructuralConnectionHandler joint)
-        {
-            if(!joint.IsDetailed()||joint.GetFailed())throw new ToolInputException($"Failed or generic joint {element.Id}.");
-            var parts=new List<Solid>();
-            foreach(var part in joint.GetSubelements().Where(MaterialPart))
-            {
-                var bodies=Walk(part.GetGeometryObject(null)).ToList();
-                if(bodies.Count==0)throw new ToolInputException($"No processed solids for {part.UniqueId}.");
-                parts.AddRange(bodies);
-            }
-            if(parts.Count==0)throw new ToolInputException($"Missing fabrication bodies for {element.Id}.");
-            return parts;
-        }
-        if(element.Category?.BuiltInCategory is BuiltInCategory.OST_StructuralColumns or BuiltInCategory.OST_StructuralFraming
-            &&SteelElementProperties.GetSteelElementProperties(element)==null)
-            throw new ToolInputException($"No Steel fabrication information on member {element.Id}. Inspect the member before adding fabrication information.");
-        // Final instance BRep, never symbol geometry or FamilyInstance.GetOriginalGeometry.
-        var result=Walk(element.get_Geometry(new Options{DetailLevel=ViewDetailLevel.Fine,IncludeNonVisibleObjects=false})).ToList();
-        if(result.Count==0)throw new ToolInputException($"No final solid for {element.Id}.");
-        return result;
-    }
     // Sample only opposing finite planar faces. Null means no witnessed gap, not zero clearance.
     public static double? PlanarGap(List<Solid> left,List<Solid> right,double max)
     {

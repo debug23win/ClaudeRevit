@@ -57,14 +57,14 @@ public class ChatService
         "REUSABLE BIM: For steel/timber first inspect_structural_capabilities and get_project_standards. " +
         "Reuse loaded native structural profiles, approved schedules and detailed steel connection types; create_structural_connection " +
         "with a compatible connection_type_id before considering custom plates/bolts. Generic connections have no fabrication geometry. " +
-        "A visible Steel ribbon does not prove a loaded compatible detailed type. If resources are absent, explain what is missing and ask " +
-        "whether to load them or use custom parametric families. Never quietly substitute Generic Models for structural beams. " +
+        "A visible Steel ribbon does not prove a loaded compatible detailed type. If resources are absent, inspect installed catalogs and load exact matches within scope. " +
+        "Create missing authorized resources from known dimensions. Ask only for unresolved design choices. Never quietly substitute Generic Models for structural beams. " +
         "For custom components use real geometry-driving parameters, constraints/formulas, create_parametric_section where appropriate " +
         "and flex_family(require_geometry_change=true) for each independent driver at minimum/maximum sizes before saving. " +
         "Apply these checks to all family-based components, not just bridge nodes. Use change_element_type with critical preserve_parameters. " +
         "Use plan_truss_layout for continuous topology; upsert_connection_node for a complete keyed assembly, preview and validate a " +
         "representative node before replication, then refresh the saved spec after member edits. Registered void cuts alone do not prove holes. " +
-        "All tables must be live native ViewSchedules driven by model data, never drafting/text snapshots. " +
+        "All specifications must use native ViewSchedules. Prefer live fields. Use steel_rollup for mixed native connection parts and refresh by schedule_id before issue. Never draw specifications. " +
         "For tables find existing schedules first; get_spds_table_profiles, create_spds_schedule or create_spds_table cover missing templates. " +
         "Clarify steel KM versus KMD and timber scheme specification versus element/material statement. Verify mass/volume unit identity, " +
         "subtotal/grand total calculations, repeated headers, column widths and sheet exports; never label a table compliant solely from its title.\n\n" +

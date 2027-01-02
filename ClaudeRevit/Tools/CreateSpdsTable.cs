@@ -17,7 +17,7 @@ public sealed class CreateSpdsTable:IRevitTool
     {
         ["profile"]=NativeToolUtil.Field("string","steel_rollup, timber_materials, timber_elements, scheme_specification."),["standard_edition"]=NativeToolUtil.Field("string","2026 or agreed legacy 2020."),
         ["table_key"]=NativeToolUtil.Field("string","Unique persistent table key, 1..64 characters. Reusing a key is rejected; edit the existing schedule/mapping deliberately."),
-        ["category"]=NativeToolUtil.Field("string","OST_StructuralFraming, OST_StructuralColumns, OST_GenericModel, OST_StructuralFoundation, OST_Walls, OST_Floors or OST_Roofs. Use multi_category with categories[] for one matrix across member/plate/bolt categories."),
+        ["category"]=NativeToolUtil.Field("string","OST_StructuralFraming, OST_StructuralColumns, OST_GenericModel, OST_StructuralFoundation, OST_Walls, OST_Floors or OST_Roofs. Native plates, profiles and hardware where binding is supported. For nested parts use steel_rollup instead. Use multi_category with categories[] for one matrix across member/plate/bolt categories."),
         ["categories"]=NativeToolUtil.Array("string","For category=multi_category: distinct supported source categories."),
         ["nesting_policy"]=NativeToolUtil.Field("string","Required for new tables: explicit (count every selected source), parents_only or children_only, among agreed sources. Avoid double-counting assembly parents and children."),
         ["category_mappings"]=NativeToolUtil.Any("Optional object keyed by category name with field mappings; default field_mapping is used otherwise."),
@@ -34,7 +34,10 @@ public sealed class CreateSpdsTable:IRevitTool
         var key=ToolInput.RequiredString(input,"table_key");if(key.Length>64)throw new ToolInputException("table_key must contain 1..64 characters.");var existing=LiveSpds.All(doc).ToArray();if(existing.Any(p=>p.Record.Key==key))throw new ToolInputException("Table key already exists; use its live schedule instead of creating duplicates.");if(existing.Length>=16)throw new ToolInputException("At most 16 derived live tables per document.");
         var categoryName=ToolInput.RequiredString(input,"category");
         var categories=categoryName=="multi_category"?ToolInput.RequiredArray(input, "categories").EnumerateArray().Select(c=>CategoryResolve.Parse(c.GetString()??"")).Distinct().ToArray():[CategoryResolve.Parse(categoryName)];
-        if(categories.Length is <1 or >7||categories.Any(c=>!LiveSpdsUpdater.Categories.Contains(c)))throw new ToolInputException("Use 1..7 supported categories; direct native fields use create_spds_schedule.");
+        if(categories.Length<1||categories.Any(c=>!LiveSpdsUpdater.Categories.Contains(c)))
+            throw new ToolInputException("Unsupported live category. For a unified steel bill including connection parts use steel_rollup.");
+        if(categories.Any(c=>SteelRollup.Native.Contains(c)&&Autodesk.Revit.DB.Category.GetCategory(doc,c)?.AllowsBoundParameters!=true))
+            throw new ToolInputException("This native steel category cannot bind live project fields. Use steel_rollup on connection IDs for one dated drafting table.");
         var category=categories[0];var nesting=ToolInput.RequiredString(input,"nesting_policy");NestingSelection.Select([],nesting);
         var scope=ToolInput.RequiredString(input,"scope");if(scope is not ("selected" or "entire_category"))throw new ToolInputException("Choose explicit selected/entire_category scope.");
         var r=new LiveSpdsRecord{Key=key,Profile=profile,CategoryId=(long)category,CategoryIds=categories.Select(c=>(long)c).ToArray(),NestingPolicy=nesting,Scope=scope,Mapping=ToolInput.Required(input, "field_mapping").Clone()};

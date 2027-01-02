@@ -37,6 +37,7 @@ public sealed class GetSteelConnections : IRevitTool
             connections = all.Take(limit).Select(c => new
             {
                 id = c.Id.Value, type = doc.GetElement(c.GetTypeId())?.Name, detailed = c.IsDetailed(), custom = c.IsCustom(),
+                drawing_status=Services.SteelRules.IsPrototype(ModelProvenance.Read(c))?"не проверено":null,
                 members = c.GetConnectedElementIds().Select(i => i.Value), origin_mm = Safe(() => NativeToolUtil.Mm(c.GetOrigin())),
                 approval = doc.GetElement(c.ApprovalTypeId)?.Name, code_checking = c.CodeCheckingStatus.ToString(), override_type_params = c.OverrideTypeParams
             }),
@@ -79,6 +80,8 @@ public sealed class SetSteelConnection : IRevitTool
             .Select(id => doc.GetElement(id) as StructuralConnectionHandler ?? throw new ToolInputException($"Element {id.Value} is not a steel connection.")).ToList();
         var approvalName = NativeToolUtil.Text(input, "approval_type");
         var statusText = NativeToolUtil.Text(input, "code_checking_status");
+        if((approvalName.Length!=0||statusText=="ok")&&connections.Any(c=>Services.SteelRules.IsPrototype(ModelProvenance.Read(c))))
+            throw new ToolInputException("не проверено — drawing-only geometry cannot be marked approved or calculated.");
         StructuralConnectionCodeCheckingStatus? status = statusText switch
         {
             "" => null, "not_calculated" => StructuralConnectionCodeCheckingStatus.NotCalculated, "ok" => StructuralConnectionCodeCheckingStatus.OkChecked,

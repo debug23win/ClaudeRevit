@@ -14,6 +14,7 @@
   <ItemGroup>
     <Compile Include="../ClaudeRevit/Services/Engineering.cs" Link="src/Engineering.cs" />
     <Compile Include="../ClaudeRevit/Services/SteelRules.cs" Link="src/SteelRules.cs" />
+    <Compile Include="../ClaudeRevit/Services/SteelFabrication.cs" Link="src/SteelFabrication.cs" />
     <Compile Include="../ClaudeRevit/Tools/SpatialIndex.cs" Link="src/SpatialIndex.cs" />
     <Compile Include="../ClaudeRevit/Services/DeltaBuffer.cs" Link="src/DeltaBuffer.cs" />
     <Compile Include="../ClaudeRevit/Services/PublicWeb.cs" Link="src/PublicWeb.cs" />

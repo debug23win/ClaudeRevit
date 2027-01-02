@@ -3,6 +3,15 @@ namespace ClaudeRevit.Services;
 
 internal static class SteelRules
 {
+    internal static bool Prototype(string mode,string action)=>mode switch
+    {
+        "design"=>false,
+        "drawing_prototype" when action=="create_steel"=>true,
+        _=>throw new ArgumentException("Use drawing_prototype only with create_steel.")
+    };
+    internal static bool IsPrototype(JsonElement? metadata)=>metadata is {ValueKind:JsonValueKind.Object} data
+        &&data.TryGetProperty("mode",out var mode)&&mode.ToString()=="drawing_prototype";
+
     internal static object ConvertValue(object original,JsonElement value)=>original switch
     {
         int when value.TryGetInt32(out int integer)=>integer,

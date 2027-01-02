@@ -102,7 +102,7 @@ public sealed class AuditNorms : IRevitTool
             .Cast<Room>().Where(r => r.Area > 0 && r.Location != null).ToList();
         string? Apartment(Room r) => aptParam.Length == 0 ? null : r.LookupParameter(aptParam)?.AsValueString() is { Length: > 0 } v ? v : r.LookupParameter(aptParam)?.AsString();
         var oneRoom = rooms.Where(r => Apartment(r) is { Length: > 0 }).GroupBy(r => Apartment(r)!)
-            .Where(g => g.Count(r => NormRules.IsLiving(NormRules.Classify(DraftingTable.RoomName(r)))) == 1).SelectMany(g => g).Select(r => r.Id).ToHashSet();
+            .Where(g => g.Count(r => NormRules.IsLiving(NormRules.Classify(ReportTable.RoomName(r)))) == 1).SelectMany(g => g).Select(r => r.Id).ToHashSet();
         var view3d = AuditView(doc);
         var findings = new List<Finding>();
         var notChecked = new List<object>();
@@ -115,7 +115,7 @@ public sealed class AuditNorms : IRevitTool
         }
         void Check(NormRule r, Element e, string label, double measured, string method, NormContext? ctx = null) =>
             Record(r, NormRules.Threshold(r, ctx ?? baseContext), e, label, measured, method);
-        string RoomLabel(Room r) => $"{r.Number} {DraftingTable.RoomName(r)}".Trim();
+        string RoomLabel(Room r) => $"{r.Number} {ReportTable.RoomName(r)}".Trim();
 
         // Doors. "evacuation": into a corridor, hall or stair, or to the outside.
         var doorRules = With("door_clear_width", "door_clear_height").ToList();
@@ -129,7 +129,7 @@ public sealed class AuditNorms : IRevitTool
                 // Without rooms every door is a candidate; with rooms, a door between two unbounded
                 // sides (a closet in an unroomed area, a door in a curtain panel) says nothing.
                 var evac = rooms.Count == 0 || ((from != null || to != null) && (from == null || to == null ||
-                    NormRules.IsEvacuationSpace(NormRules.Classify(DraftingTable.RoomName(from))) || NormRules.IsEvacuationSpace(NormRules.Classify(DraftingTable.RoomName(to)))));
+                    NormRules.IsEvacuationSpace(NormRules.Classify(ReportTable.RoomName(from))) || NormRules.IsEvacuationSpace(NormRules.Classify(ReportTable.RoomName(to)))));
                 var label = $"Дверь {door.Symbol?.Family?.Name} : {door.Name}" + (door.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString() is { Length: > 0 } m ? $" ({m})" : "");
                 (double? Value, string Method)? w = null, h = null;
                 foreach (var r in doorRules)
@@ -154,7 +154,7 @@ public sealed class AuditNorms : IRevitTool
         var patterns = roomRules.Where(r => r.NamePattern != null).ToDictionary(r => r.Id, r => new System.Text.RegularExpressions.Regex(r.NamePattern!, System.Text.RegularExpressions.RegexOptions.IgnoreCase));
         foreach (var room in roomRules.Count == 0 ? [] : rooms.Where(r => OnLevel(r.LevelId)))
         {
-            var name = DraftingTable.RoomName(room);
+            var name = ReportTable.RoomName(room);
             var kind = NormRules.Classify(name);
             var ctx = baseContext with { OneRoomApartment = oneRoom.Contains(room.Id) };
             var areaM2 = room.Area * 0.09290304;

@@ -56,7 +56,7 @@ public sealed class KrIssue : IRevitTool
                 if(item.IsTitleblockRevisionSchedule)continue;
                 if(doc.GetElement(item.ScheduleId) is not ViewSchedule s || s.Definition.GetFieldCount()==0)
                     blockers.Add($"Missing schedule or fields at {item.Id.Value}");
-                else scheduleUids.Add(s.UniqueId);
+                else if(scheduleUids.Add(s.UniqueId)&&SteelRollup.CheckCurrent(doc,s) is {} problem)blockers.Add(problem);
             }
         }
         foreach(var (_,rec) in LiveSpds.All(doc))

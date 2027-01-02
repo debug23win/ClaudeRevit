@@ -36,7 +36,7 @@ internal sealed class LiveSpdsUpdater:IUpdater
     private static readonly Guid Id=new("eac7c404-6d15-45b6-95cf-dc64ad75ce65");
     private readonly UpdaterId _id;
     private static LiveSpdsUpdater? _instance;
-    internal static readonly BuiltInCategory[] Categories=[BuiltInCategory.OST_StructuralFraming,BuiltInCategory.OST_StructuralColumns,BuiltInCategory.OST_GenericModel,BuiltInCategory.OST_StructuralFoundation,BuiltInCategory.OST_Walls,BuiltInCategory.OST_Floors,BuiltInCategory.OST_Roofs];
+    internal static readonly BuiltInCategory[] Categories=[BuiltInCategory.OST_StructuralFraming,BuiltInCategory.OST_StructuralColumns,BuiltInCategory.OST_GenericModel,BuiltInCategory.OST_StructuralFoundation,BuiltInCategory.OST_Walls,BuiltInCategory.OST_Floors,BuiltInCategory.OST_Roofs,..SteelRollup.Native];
     private LiveSpdsUpdater(AddInId addin)=>_id=new UpdaterId(addin,Id);
     public static void Register(UIControlledApplication app)
     {

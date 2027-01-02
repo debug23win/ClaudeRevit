@@ -65,6 +65,8 @@ internal sealed class SteelSolutions:IRevitTool
         SteelPlacement.Plan(doc,Name,input);
         var preview=Preview(input);
         var joint=SteelGeometry.Joint(doc,ToolInput.RequiredLong(input,"connection_id"));
+        if(SteelRules.IsPrototype(ModelProvenance.Read(joint)))
+            throw new ToolInputException("не проверено — drawing prototypes cannot be approved or replicated. Create a design joint from reviewed loads first.");
         if(joint.OverrideTypeParams)throw new ToolInputException("Use a dedicated type instead of instance overrides.");
         var name=ToolInput.RequiredString(input,"name");
         var design=ToolInput.RequiredString(input,"design_reference");
@@ -115,7 +117,7 @@ internal sealed class ReplicateSteelConnections:IRevitTool
         bool preview=Preview(input);
         var solution=SteelSolutions.All(doc).SingleOrDefault(s=>s.Name==ToolInput.RequiredString(input,"solution"))
             ??throw new ToolInputException("Approve a prototype in steel_solution_library first.");
-        if(doc.GetElement(solution.Joint) is not StructuralConnectionHandler source||source.OverrideTypeParams||
+        if(doc.GetElement(solution.Joint) is not StructuralConnectionHandler source||source.OverrideTypeParams||SteelRules.IsPrototype(ModelProvenance.Read(source))||
             solution.Stamp!=SteelSolutions.Stamp(source))throw new ToolInputException("Prototype changed. Recheck and approve a new revision.");
         var audit=SteelGeometry.Inspect(source,solution.Edge);
         if(audit.Blocked)throw new ToolInputException("Prototype no longer passes.");

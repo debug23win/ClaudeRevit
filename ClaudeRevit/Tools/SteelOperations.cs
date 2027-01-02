@@ -127,6 +127,7 @@ internal sealed class EditSteelJoint:IRevitTool
         int? end=ids.Count==1?joint.SingleElementEndIndex:null;
         var minimum=SteelGeometry.Minimum(input);
         var before=SteelGeometry.Inspect(joint,minimum);
+        var provenance=ModelProvenance.Read(joint);
         var parameters=SteelBridge.Parameters(joint);
         var changes=ToolInput.Required(input,"changes");
         var classification=ToolInput.Flag(input,"classification_only");
@@ -141,6 +142,7 @@ internal sealed class EditSteelJoint:IRevitTool
             var replacement=joint.ChangeTypeId(edited.Id);
             if(replacement!=ElementId.InvalidElementId)joint=SteelGeometry.Joint(doc,replacement.Value);
             if(end.HasValue)joint.SingleElementEndIndex=end.Value;
+            if(provenance.HasValue)ModelProvenance.Write(joint,provenance.Value);
             return joint.Id.Value;
         },()=>{
             SteelPlacement.CheckTarget(joint,ids,edited!.Id,end);
