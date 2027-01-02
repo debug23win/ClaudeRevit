@@ -592,7 +592,7 @@ public partial class ChatPaneView : UserControl, IDisposable
                 frame.Freeze();
                 return frame;
             }
-            catch(Exception ex) when(ex is IOException or FormatException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.ExternalException)
+            catch(Exception ex) when(ex is IOException or FormatException or NotSupportedException or InvalidOperationException or ArgumentException or System.Runtime.InteropServices.ExternalException)
             { /* Some applications expose both a malformed PNG and a working DIB. */ }
         }
         return data.GetData(DataFormats.Bitmap,true) as BitmapSource;
@@ -617,39 +617,79 @@ public partial class ChatPaneView : UserControl, IDisposable
         catch(Exception ex){StatusText.Text=ex.Message;return true;}
     }
 
-    private async Task AttachBitmapAsync(BitmapSource source, string? root)
+    // A frozen BitmapFrame can still wrap an STA-owned decoder/metadata. Exchange only bytes.
+    private sealed record ClipboardPixels(int Width,int Height,byte[] Bytes)
     {
-        var session = _session;
+        public static ClipboardPixels Copy(BitmapSource source)
+        {
+            source.VerifyAccess();
+            int w=source.PixelWidth,h=source.PixelHeight;
+            if(w<=0||h<=0||(long)w*h>32_000_000)
+                throw new IOException("Image exceeds 32 MP / Изображение больше 32 Мп.");
+            var pixels=new byte[checked(w*h*4)];
+            var image=source.Format==PixelFormats.Bgra32?source:
+                new FormatConvertedBitmap(source,PixelFormats.Bgra32,null,0);
+            image.CopyPixels(pixels,w*4,0);
+            return new(w,h,pixels);
+        }
+
+        public ChatAttachment Save(long remaining,string? root)
+        {
+            using var png=new MemoryStream();
+            var image=BitmapSource.Create(Width,Height,96,96,PixelFormats.Bgra32,null,Bytes,Width*4);
+            var encoder=new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            encoder.Save(png);
+            return AttachmentStore.ImportClipboardPng(png,remaining,root);
+        }
+    }
+
+    private async Task AttachBitmapAsync(BitmapSource source,string? root)
+    {
+        if(!Dispatcher.CheckAccess())
+        {
+            await Dispatcher.InvokeAsync(()=>AttachBitmapAsync(source,root)).Task.Unwrap();
+            return;
+        }
+        var session=_session;
         session.LoadingFiles++;
         RefreshSendControls();
-        await session.FileGate.WaitAsync();
+        bool locked=false;
         try
         {
-            if (session.Attachments.Count >= AttachmentStore.MaxFiles)
-                throw new IOException(L("Up to 20 files per message.", "До 20 файлов в одном сообщении."));
-            if ((long)source.PixelWidth * source.PixelHeight > 32_000_000)
-                throw new IOException(L("Image exceeds 32 MP.", "Изображение больше 32 Мп."));
-            var remaining = AttachmentStore.MaxBatchBytes - session.Attachments.Sum(a => a.Size);
-            // Copy the pixels on the STA before the clipboard can change or another drawing opens.
-            BitmapSource frozen = source.IsFrozen ? source : new WriteableBitmap(source);
-            if (!frozen.IsFrozen) frozen.Freeze();
-            var attachment = await Task.Run(() =>
+            await session.FileGate.WaitAsync().ConfigureAwait(false);
+            locked=true;
+            var remaining=await Dispatcher.InvokeAsync(()=>
             {
-                using var png = new MemoryStream();
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(frozen));
-                encoder.Save(png);
-                return AttachmentStore.ImportClipboardPng(png, remaining, root);
+                if(session.Attachments.Count>=AttachmentStore.MaxFiles)
+                    throw new IOException(L("Up to 20 files per message.", "До 20 файлов в одном сообщении."));
+                return AttachmentStore.MaxBatchBytes-session.Attachments.Sum(a=>a.Size);
             });
-            session.Attachments.Add(attachment);
-            if (ReferenceEquals(session, _session)) RefreshAttachments();
+            var owner=source.Dispatcher??Dispatcher;
+            var pixels=await owner.InvokeAsync(()=>ClipboardPixels.Copy(source));
+            var attachment=await Task.Run(()=>pixels.Save(remaining,root)).ConfigureAwait(false);
+            await Dispatcher.InvokeAsync(()=>
+            {
+                session.Attachments.Add(attachment);
+                if(ReferenceEquals(session,_session))
+                {
+                    RefreshAttachments();
+                    StatusText.Text=L("Image attached.","Изображение прикреплено.");
+                }
+            });
         }
-        catch (Exception ex) { if (ReferenceEquals(session, _session)) StatusText.Text = ex.Message; }
+        catch(Exception ex)
+        {
+            await Dispatcher.InvokeAsync(()=>{if(ReferenceEquals(session,_session))StatusText.Text=ex.Message;});
+        }
         finally
         {
-            session.FileGate.Release();
-            session.LoadingFiles--;
-            if (ReferenceEquals(session, _session)) RefreshSendControls();
+            if(locked)session.FileGate.Release();
+            await Dispatcher.InvokeAsync(()=>
+            {
+                session.LoadingFiles--;
+                if(ReferenceEquals(session,_session))RefreshSendControls();
+            });
         }
     }
 
@@ -723,30 +763,47 @@ public partial class ChatPaneView : UserControl, IDisposable
     }
     private async Task AttachFilesAsync(IEnumerable<string> paths, string? storageRoot = null)
     {
+        if(!Dispatcher.CheckAccess())
+        {
+            await Dispatcher.InvokeAsync(()=>AttachFilesAsync(paths,storageRoot)).Task.Unwrap();
+            return;
+        }
         var session = _session; var errors = new List<string>();
         session.LoadingFiles++; RefreshSendControls();
-        await session.FileGate.WaitAsync();
+        await session.FileGate.WaitAsync().ConfigureAwait(false);
         try
         {
             foreach (var path in paths)
             {
                 try
                 {
-                    if (session.Attachments.Count >= AttachmentStore.MaxFiles) throw new IOException(L("Up to 20 files per message.", "До 20 файлов в одном сообщении."));
                     var size = new FileInfo(path).Length;
-                    if (session.Attachments.Sum(a => a.Size) + size > AttachmentStore.MaxBatchBytes) throw new IOException(L("Attachments exceed 200 MB.", "Общий размер вложений превышает 200 МБ."));
-                    session.Status = L("Reading ", "Читаю ") + Path.GetFileName(path);
-                    if (ReferenceEquals(_session, session)) StatusText.Text = session.Status;
-                    var attachment = await AttachmentStore.ImportAsync(path, root: storageRoot);
-                    session.Attachments.Add(attachment);
-                    if (ReferenceEquals(_session, session)) RefreshAttachments();
+                    await Dispatcher.InvokeAsync(()=>
+                    {
+                        if(session.Attachments.Count>=AttachmentStore.MaxFiles)throw new IOException(L("Up to 20 files per message.","До 20 файлов в одном сообщении."));
+                        if(session.Attachments.Sum(a=>a.Size)+size>AttachmentStore.MaxBatchBytes)throw new IOException(L("Attachments exceed 200 MB.","Общий размер вложений превышает 200 МБ."));
+                        session.Status=L("Reading ","Читаю ")+Path.GetFileName(path);
+                        if(ReferenceEquals(_session,session))StatusText.Text=session.Status;
+                    });
+                    var attachment=await AttachmentStore.ImportAsync(path,root:storageRoot).ConfigureAwait(false);
+                    await Dispatcher.InvokeAsync(()=>
+                    {
+                        session.Attachments.Add(attachment);
+                        if(ReferenceEquals(_session,session))RefreshAttachments();
+                    });
                 }
                 catch (Exception ex) { errors.Add(Path.GetFileName(path) + ": " + ex.Message); }
             }
+            await Dispatcher.InvokeAsync(()=>{
             session.Status = errors.Count > 0 ? string.Join("\n", errors) : L("Files attached to your next message.", "Файлы прикреплены к следующему сообщению.");
             if (ReferenceEquals(_session, session)) StatusText.Text = session.Status;
+            });
         }
-        finally { session.FileGate.Release(); session.LoadingFiles--; if (ReferenceEquals(_session, session)) RefreshSendControls(); }
+        finally
+        {
+            session.FileGate.Release();
+            await Dispatcher.InvokeAsync(()=>{session.LoadingFiles--;if(ReferenceEquals(_session,session))RefreshSendControls();});
+        }
     }
 
     private void RunToolButton_Click(object sender, RoutedEventArgs e)

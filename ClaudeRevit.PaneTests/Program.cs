@@ -139,6 +139,14 @@ internal static class Program
                 var staged = (System.Collections.ObjectModel.ObservableCollection<ChatAttachment>)((ItemsControl)pane.FindName("AttachmentList")).ItemsSource;
                 Check(staged.Single().Kind == "image" && File.Exists(staged[0].LocalPath) && draft.Text == draftBefore, "Image paste lost the draft or attachment");
                 staged.Clear();
+                // Simulate a Revit callback without a WPF synchronization context.
+                await Task.Run(async () =>
+                {
+                    var method=typeof(ChatPaneView).GetMethod("AttachBitmapAsync",BindingFlags.NonPublic|BindingFlags.Instance)!;
+                    await (Task)method.Invoke(pane,new object[]{sourceImage,attachmentRoot})!;
+                });
+                Check(staged.Single().Kind=="image" && draft.Text==draftBefore,"Cross-thread clipboard paste failed");
+                staged.Clear();
                 var imageEncoder = new PngBitmapEncoder(); imageEncoder.Frames.Add(BitmapFrame.Create(sourceImage));
                 using (var imageStream = File.Create(imageFile)) imageEncoder.Save(imageStream);
                 var encodedImage = await Task.Run(() => AttachmentImage.EncodePng(imageFile));
