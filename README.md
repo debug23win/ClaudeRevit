@@ -1,8 +1,12 @@
 # ClaudeRevit
 
-**English** · [Русский](README.ru.md) · [Download](https://github.com/debug23win/ClaudeRevit/releases/latest) · [Install](#install-for-users) · [Structural workflows](docs/structural-workflows.md) · [Steel Tools 5.1 (RU)](docs/steel-tools.ru.md)
+**English** · [Русский](README.ru.md) · [Download](https://github.com/debug23win/ClaudeRevit/releases/latest) · [Install](#install-for-users) · [Structural workflows](docs/structural-workflows.md) · [Steel Tools 5.2 (RU)](docs/steel-52.ru.md)
 
 Chat pane and MCP server for **Autodesk Revit 2025, 2026 and 2027** on Windows. Inspect the live model, build elements, check clashes, prepare schedules and issue drawings. Connect Codex or Claude Code via MCP, or choose an API provider. Available commands depend on Revit version, installed extensions and enabled tool groups.
+
+## New in 5.2
+
+Build unverified drawing prototypes, check bolt stacks per axis and inspect overlaps within a connection. Generate separate truss projections and support-chord elevation diagrams. The unified steel bill is a native Revit key schedule. Refresh it by `schedule_id` after model edits. Clipboard image handling now separates WPF UI updates from background encoding.
 
 ## New in 5.1
 

@@ -1,6 +1,6 @@
-# КР в ClaudeRevit 5.1
+# КР в ClaudeRevit 5.2
 
-[Сталь и проверка узлов](steel-tools.ru.md) · [Установка](../README.ru.md#установка-для-пользователей) · [Примеры анализа](analytics.ru.md) · [Плагины](plugin-coverage.ru.md) · [Релизы](https://github.com/debug23win/ClaudeRevit/releases)
+[Спецификации и схемы КМ](steel-52.ru.md) · [Сталь и проверка узлов](steel-tools.ru.md) · [Установка](../README.ru.md#установка-для-пользователей) · [Примеры анализа](analytics.ru.md) · [Плагины](plugin-coverage.ru.md) · [Релизы](https://github.com/debug23win/ClaudeRevit/releases)
 
 ## С чего начать
 
